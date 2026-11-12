@@ -2,8 +2,9 @@
 .SYNOPSIS
     Checks installation status and version number for a list of applications,
     plus WinGet presence, .NET Framework 3.5 status, an IPv6 registry
-    configuration, hostname naming convention, a required WiFi profile, and
-    presence of the Microsoft Store and Snipping Tool.
+    configuration, hostname naming convention, a required WiFi profile,
+    presence of the Microsoft Store and Snipping Tool, and Windows
+    activation status.
 
 .DESCRIPTION
     Part 1: Searches the standard Windows registry uninstall locations
@@ -40,6 +41,16 @@
 
     Part 9: Checks whether a .NET 10 runtime is installed, via
     "dotnet --list-runtimes". Check only - no remediation is attempted.
+
+    Part 9a: Checks Windows activation status via the SoftwareLicensingProduct
+    CIM class. Check only - no remediation is attempted. Only a status of
+    "Licensed" counts as activated; grace-period, notification, and
+    unlicensed states are all flagged so the technician can resolve
+    activation before the device ships. Reported in Option 3 only. The
+    product key is never captured or displayed. A non-activated result is
+    treated as a warning (it does NOT block the WinGet/Dell update steps)
+    and triggers a prominent ACTION REQUIRED banner before the reboot
+    decision.
 
     Part 10: In Option 3 (Full verification) only, creates a local
     administrator account named "thgadmin" if it doesn't already exist
@@ -563,7 +574,7 @@ $wingetResult = [PSCustomObject]@{
 # ===========================================================================
 # PART 3 - .NET Framework 3.5 (NetFx3) - check, and enable if needed
 # ===========================================================================
-# Parts 3 through 9 (below) are all skipped entirely in Mode 2 (Apply WinGet
+# Parts 3 through 9a (below) are all skipped entirely in Mode 2 (Apply WinGet
 # and Driver updates only) - that mode runs nothing except the WinGet and
 # Dell Command | Update steps.
 if ($Mode -ne 2) {
@@ -872,6 +883,66 @@ $dotnet10Result = [PSCustomObject]@{
     Version      = $dotnet10Version
     Detail       = $dotnet10Detail
 }
+
+# ===========================================================================
+# PART 9a - Windows activation status (check only, no remediation)
+# ===========================================================================
+# Computed in both Mode 1 and Mode 3 (cheap, no remediation/waiting), but
+# only REPORTED in Mode 3 (see the display section below). Only a license
+# status of 1 ("Licensed") counts as activated - grace-period, notification,
+# and unlicensed states are all flagged so the tech can fix activation
+# before the device ships. The product key is deliberately never captured
+# or displayed.
+$activationStatusNames = @{
+    0 = "Unlicensed"
+    1 = "Licensed (activated)"
+    2 = "Initial grace period"
+    3 = "Additional grace period (activation timer expired)"
+    4 = "Non-genuine grace period"
+    5 = "Notification mode"
+    6 = "Extended grace period"
+}
+
+$activationQueryFailed = $false
+$activationOk          = $false
+$activationStatusText  = $null
+$activationDetail      = $null
+
+try {
+    # 55c92734-... is the Windows OS application ID. The PartialProductKey
+    # filter excludes the many placeholder license entries that have no key.
+    $winLicenses = @(Get-CimInstance -ClassName SoftwareLicensingProduct `
+        -Filter "ApplicationId='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" `
+        -ErrorAction Stop)
+
+    if ($winLicenses.Count -eq 0) {
+        $activationStatusText = "No Windows license found"
+        $activationDetail     = "No installed Windows license was detected on this machine"
+    }
+    else {
+        # Prefer a licensed entry if several exist
+        $winLicense = $winLicenses | Sort-Object { if ($_.LicenseStatus -eq 1) { 0 } else { 1 } } | Select-Object -First 1
+        $statusCode = [int]$winLicense.LicenseStatus
+        $activationStatusText = if ($activationStatusNames.ContainsKey($statusCode)) { $activationStatusNames[$statusCode] } else { "Unknown status ($statusCode)" }
+        $activationOk         = ($statusCode -eq 1)
+        $activationDetail     = "$activationStatusText  |  $($winLicense.Description)"
+    }
+}
+catch {
+    $activationQueryFailed = $true
+    $activationDetail      = "Unable to query Windows activation status: $($_.Exception.Message)"
+}
+
+$activationResult = [PSCustomObject]@{
+    CheckType    = 'Windows Activation'
+    RequestedApp = 'Windows activation'
+    Installed    = $activationOk
+    Skipped      = $activationQueryFailed
+    Warning      = (-not $activationOk -and -not $activationQueryFailed)
+    DisplayName  = $activationStatusText
+    Version      = $null
+    Detail       = $activationDetail
+}
 }
 
 # ===========================================================================
@@ -883,7 +954,7 @@ $dotnet10Result = [PSCustomObject]@{
 if ($Mode -ne 2) {
     $results = @($appResults) + @($wingetResult) + @($netFxResult) + @($regResult) + `
                @($hostnameResult) + @($wifiResult) + @($msStoreResult) + @($snipResult) + `
-               @($dotnet10Result)
+               @($dotnet10Result) + @($activationResult)
 }
 else {
     $results = @($wingetResult)
@@ -1031,9 +1102,10 @@ else {
     $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $regResult.RequestedApp; Tag = "[ISSUE]"; StatusClass = 'issue'; Body = "$($regResult.RequestedApp)  |  $($regResult.Detail)" }
 }
 
-# Hostname naming convention and WiFi profile - full verification (Option 3)
-# only. Both are still computed above regardless of mode (they're cheap,
-# no remediation/waiting involved) but are only reported in Option 3.
+# Hostname naming convention, WiFi profile, and Windows activation - full
+# verification (Option 3) only. All are still computed above regardless of
+# mode (they're cheap, no remediation/waiting involved) but are only
+# reported in Option 3.
 if ($Mode -eq 3) {
     if ($hostnameResult.Installed) {
         $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $hostnameResult.RequestedApp; Tag = "[OK]"; StatusClass = 'ok'; Body = "$($hostnameResult.RequestedApp)  |  $($hostnameResult.DisplayName)  |  $($hostnameResult.Detail)" }
@@ -1047,6 +1119,16 @@ if ($Mode -eq 3) {
     }
     else {
         $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $wifiResult.RequestedApp; Tag = "[WARNING]"; StatusClass = 'skipped'; Body = "$($wifiResult.RequestedApp)  |  $($wifiResult.Detail)" }
+    }
+
+    if ($activationResult.Skipped) {
+        $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $activationResult.RequestedApp; Tag = "[SKIPPED]"; StatusClass = 'skipped'; Body = "$($activationResult.RequestedApp)  |  $($activationResult.Detail)" }
+    }
+    elseif ($activationResult.Installed) {
+        $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $activationResult.RequestedApp; Tag = "[ACTIVATED]"; StatusClass = 'ok'; Body = "$($activationResult.RequestedApp)  |  $($activationResult.Detail)" }
+    }
+    else {
+        $additionalChecksDisplay += [PSCustomObject]@{ SortKey = $activationResult.RequestedApp; Tag = "[INACTIVE]"; StatusClass = 'issue'; Body = "$($activationResult.RequestedApp)  |  $($activationResult.Detail)  |  Needs activation before shipping" }
     }
 }
 
@@ -1117,7 +1199,7 @@ $installedCount = ($appLines | Where-Object { $_.Installed }).Count
 $missingCount    = ($appLines | Where-Object { -not $_.Installed }).Count
 $extraChecks     = @($wingetResult, $netFxResult, $regResult, $msStoreResult, $snipResult, $dotnet10Result)
 if ($Mode -eq 3) {
-    $extraChecks += @($hostnameResult, $wifiResult)
+    $extraChecks += @($hostnameResult, $wifiResult, $activationResult)
 }
 $extraSkipped    = $extraChecks | Where-Object { $_.Skipped -eq $true }
 $extraWarnings   = $extraChecks | Where-Object { -not $_.Skipped -and $_.Warning -eq $true }
@@ -1541,6 +1623,17 @@ else {
 }
 Write-Host "$finalHostnameStatus" -ForegroundColor Cyan
 Write-Host ""
+
+# ---------------------------------------------------------------------------
+# Windows activation reminder - printed right before the reboot decision so
+# it can't be missed in the scrollback. Check only; the tech needs to
+# resolve activation manually before the device ships.
+# ---------------------------------------------------------------------------
+if ($activationResult.Warning) {
+    Write-Host ""
+    Write-Host "!! ACTION REQUIRED: Windows is NOT activated ($($activationResult.DisplayName)). Resolve activation before this device ships. !!" -ForegroundColor Red
+    Write-Host ""
+}
 
 # ---------------------------------------------------------------------------
 # Reboot decision:
