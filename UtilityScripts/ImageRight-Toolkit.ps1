@@ -1,208 +1,236 @@
 #Requires -RunAsAdministrator
 <#
 .SYNOPSIS
-    Installs / upgrades ImageRight 25R1 (Vertafore) and its companion components.
+    Installs / upgrades ImageRight 26R1 (Vertafore) and its companion components.
 
 .DESCRIPTION
     Run modes (chosen from a menu when the script is run interactively):
-      Option 1 - Apply ImageRight 25R1 Updates       : patching only (pre-checks, step 8). The base install is not touched.
-      Option 2 - Install ImageRight 25R1 and Updates : the full flow below (install/upgrade the base, then patch).
-      Option 3 - Uninstall ImageRight                : uninstalls ImageRight and the Sagitta Launcher, then deletes
-                                                       'C:\Program Files (x86)\ImageRight' and 'C:\ProgramData\ImageRight'.
-                                                       Destructive and runs WITHOUT a confirmation prompt.
-      Option 4 - ImageRight Config Check             : read-only report of which ImageRight config files are present and
-                                                       which database each one points to, and whether each app (core
-                                                       and companion) is installed. Nothing is changed or closed.
-      Option 5 - ImageRight Config Update            : downloads the config package and replaces the present config
-                                                       files with the chosen set, then re-checks them:
-                                                         5.1 = THGx      5.2 = RIV
-      Option 6 - ImageRight Permissions Check        : checks that BUILTIN\Users (S-1-5-32-545) has Full Control on
-                                                       'C:\Program Files (x86)\ImageRight' and 'C:\ProgramData\ImageRight' and,
-                                                       if not, applies it (same logic as the install flow). Nothing
-                                                       changes when the permission is already there.
-      Option 7 - Destructive ImageRight Removal      : LAST RESORT for when option 3 cannot remove the apps. Does NOT run
-                                                       their uninstallers. Scans for ImageRight and Sagitta Launcher
-                                                       files, folders, registry keys, Windows Installer registrations,
-                                                       and services, lets you pick which findings to delete, then
-                                                       permanently deletes them. NEVER deletes anything inside C:\Windows
-                                                       or any of its subfolders. Interactive only.
-    For automation, pass -Option 1, 2, 3, 4, 5.1, 5.2, 6, or 7 to skip the menu. If no -Option is given and the
-    session is not interactive (no one to answer a prompt), option 2 is used (no other option is ever chosen
-    by default). Option 7 refuses to run when not interactive, because the findings must be reviewed.
-    In an interactive session the menu comes back after each option finishes and keeps coming back until Q
-    is chosen. With -Option (or when not interactive) the script runs that one option and exits.
+      Option 1 - Install ImageRight Suite       : installs or upgrades ImageRight, upgrades any optional apps already installed, and applies the latest patches.
+      Option 2 - Install Single ImageRight App  : installs one app from the suite (or an optional app) with its config, and applies its latest patches.
+      Option 3 - Install ImageRight Updates     : applies the latest patches only.
+      Option 4 - Uninstall ImageRight           : removes ImageRight, the Sagitta Launcher, and their folders (no confirmation prompt).
+      Option 5 - ImageRight Health Check        : read-only quick check: the core apps (green present, yellow needs an update, red missing), other ImageRight products, and the status of each config file.
+      Option 6 - ImageRight Config Update       : replaces the configs with the THGx (6.1) or RIV (6.2) set and restarts the running ImageRight services.
+      Option 7 - ImageRight Permissions Check   : checks, and fixes, Users' Full Control on the ImageRight folders.
+      Option 8 - Destructive ImageRight Removal : last resort if option 4 fails: deletes leftovers you select (interactive only).
+    For automation, pass -Option 1, 2, 3, 4, 5, 6.1, 6.2, 7, or 8 to skip the menu (option 2 also needs -App). If no
+    -Option is given and the session is not interactive (no one to answer a prompt), option 1 is used (no other
+    option is ever chosen by default). Option 8 refuses to run when not interactive, because the findings must be
+    reviewed. In an interactive session the menu comes back after each option finishes and keeps coming back until
+    Q is chosen. With -Option (or when not interactive) the script runs that one option and exits.
 
-    Flow (option 2; option 1 runs only steps 1 and 8, numbered 1-2 on the console):
+    Flow (option 1; option 3 runs only steps 1 and 9, numbered 1-2 on the console):
       1. Pre-checks (admin, C:\Temp, running apps)
-      2. Detect installed version (registry, [version] comparison). If ImageRight is already current,
-         steps 3-7 are skipped but patching (step 8) still runs
+      2. Check every core app (the nine suite apps plus the Sagitta Launcher): each must be installed and on its
+         expected version. If all are current, steps 3-7 are skipped but the optional apps and patching
+         (steps 8-9) still run. If any is missing or behind, only those apps go through steps 3-7. Also checks
+         which optional apps (Scanner, Enterprise Management Console, Workflow Studio) are installed and need
+         upgrading
       3. Reuse an existing installer zip if its SHA-256 matches (e.g., left over from an interrupted run);
          otherwise download the installer zip from the Azure cloud URL (BITS first, Invoke-WebRequest as
-         fallback) and verify its SHA-256 hash
-      4. Expand archive and confirm every MSI / config file exists
-      5. Uninstall previous ImageRight MSI products (only after payload is verified)
-      6. Install MSIs in required order (each logged)
-      7. Copy configs, restart installer service, apply folder permissions (both ImageRight folders)
-      8. Apply the latest ImageRight patches (.msp) on every run: first detect which ImageRight apps are
+         fallback) and verify its SHA-256 hash. The config package (when an app being upgraded has a config
+         file) is downloaded in the same step, and so is the optional app package when an optional app needs
+         upgrading (all SHA-256 verified)
+      4. Expand archive and confirm the MSIs of the apps being upgraded exist, and that the config package
+         holds their config files (all verified before anything is uninstalled)
+      5. Uninstall only the apps being upgraded (an app that isn't installed has nothing to remove)
+      6. Install those apps' MSIs in the required order (each logged)
+      7. Install the matching configs (THGx or RIV, see Configuration install) for the upgraded apps that
+         have a config file, check them, restart the installer service if it was upgraded, and apply folder
+         permissions (both ImageRight folders)
+      8. Upgrade the optional apps that are already installed and below their expected version (Scanner,
+         Enterprise Management Console, Workflow Studio). Each gets its MSI from the optional app package
+         and its config from the config package. Apps that are not installed are never installed here (use
+         option 2)
+      9. Apply the latest ImageRight patches (.msp) on every run: first detect which ImageRight apps are
          installed (if none, stop here without downloading anything), then discover the patches for those
          apps on the vendor release notes page, check this machine, and download, install, verify, and clean
-         up only what is needed
-      9. Cleanup (always runs)
+         up only what is needed. After every patch run the IrPsPrintService service is restarted (or
+         started if it isn't running)
+     10. Cleanup (always runs)
 
     Exit codes:  0 = success / already current,  3010 = success, reboot required,  1 = failure
                  Patch failures are logged as warnings and do NOT change the exit code; the base install
-                 result decides it (3010 is still returned if a patch requires a reboot).
+                 result decides it (3010 is still returned if a patch requires a reboot). A failed optional
+                 app upgrade in option 1 does make the exit code 1 (after patching has still run).
                  Quitting from the menu exits 0 if no option was run; otherwise it exits with the exit code
                  of the last option that ran.
-                 Option 3: exits 1 if any product failed to uninstall or any folder could not be fully deleted.
-                 Options 4 and 5: 0 = every config passes the check, 1 = any config issue or update error.
-                 Option 6: 0 = Users have Full Control on both folders (already, or after applying it),
+                 Option 2: 0 = installed (or already current), 3010 = reboot required, 1 = failure. Patch
+                 failures are warnings only, as in option 1.
+                 Option 4: exits 1 if any product failed to uninstall or any folder could not be fully deleted.
+                 Options 5 and 6: 0 = every config passes the check, 1 = any config issue or update error.
+                 Option 7: 0 = Users have Full Control on both folders (already, or after applying it),
                  1 = a folder is missing or the permission could not be applied.
-                 Option 7: 0 = nothing found, nothing selected, or everything selected was removed;
+                 Option 8: 0 = nothing found, nothing selected, or everything selected was removed;
                  1 = any selected item failed to delete, or the session was not interactive.
-                 (in -TestBits mode: 0 = BITS test passed,  1 = BITS test failed)
 
 .PARAMETER Option
-    Selects the run mode and skips the menu: 1 = Apply ImageRight 25R1 Updates (patching only),
-    2 = Install ImageRight 25R1 and Updates (full install, then patching), 3 = Uninstall ImageRight (force
-    uninstall of ImageRight and the Sagitta Launcher, deleting their folders), 4 = ImageRight Config Check
-    (read-only report), 5.1 = ImageRight Config Update with the THGx configs, 5.2 = ImageRight Config Update
-    with the RIV configs.
-    Plain 5 asks which configuration interactively and is rejected in a non-interactive session.
-    6 = ImageRight Permissions Check (verifies BUILTIN\Users has Full Control on the two ImageRight folders
-    and applies it if missing), 7 = Destructive ImageRight Removal (removes ImageRight and the Sagitta
-    Launcher without running their uninstallers; last resort after option 3 fails; interactive only).
-    If omitted, a menu is shown in an interactive session and returns after each option until Q is
-    chosen; in a non-interactive session option 2 is used.
+    Runs one option without the menu (see Run modes above): 1 = Install ImageRight Suite, 2 = Install Single ImageRight
+    App (with -App), 3 = Install ImageRight Updates, 4 = Uninstall ImageRight, 5 = Health Check, 6.1 / 6.2 = Config
+    Update (THGx / RIV), 7 = Permissions Check, 8 = Destructive Removal. If omitted, the menu is shown; in a
+    non-interactive session option 1 runs.
+
+.PARAMETER App
+    The app option 2 installs (the menu asks if it is left out; -App on its own means option 2): IRDocumentConverter,
+    ImageRight.PDFPrinter, IRDesktop, FrontEnd, IRConnect, IRAdobePlugin, IRMicrosoftAddin, IRInstallerService,
+    IRBrowserPlugin, IRScanner, or IRAdminApps (the Enterprise Management Console and Workflow Studio).
 
 .PARAMETER SkipPatches
-    Skips Step 8 (ImageRight patching). Only the base install/version check runs. Option 2 only; it cannot
-    be combined with any other option.
+    Skips the patching step of options 1 and 2.
 
-.PARAMETER TestBits
-    Tests only the BITS download path. Verifies Start-BitsTransfer and the BITS service are available,
-    downloads the installer zip with BITS only (no Invoke-WebRequest fallback), verifies its SHA-256 hash,
-    reports elapsed time and throughput, then deletes the test file and exits. Nothing is installed,
-    uninstalled, or changed on the machine, and any existing installer zip is left untouched.
+.PARAMETER riv
+    Options 1 and 2: installs the RIV configs. Without it each machine keeps the config set it already has
+    (THGx for a new install).
 
 .EXAMPLE
-    .\Install-ImageRight25R1.ps1
+    .\ImageRight-Toolkit.ps1
+    Shows the menu.
 
 .EXAMPLE
-    .\Install-ImageRight25R1.ps1 -TestBits
+    .\ImageRight-Toolkit.ps1 -Option 1
+    Installs or upgrades ImageRight (and any optional apps already installed), then applies the latest patches,
+    with no menu. Use this form for automation.
 
 .EXAMPLE
-    .\Install-ImageRight25R1.ps1 -Option 1
+    .\ImageRight-Toolkit.ps1 -Option 1 -riv
+    The same, but forces the RIV configs instead of keeping the machine's existing set.
 
 .EXAMPLE
-    .\Install-ImageRight25R1.ps1 -Option 2 -SkipPatches
+    .\ImageRight-Toolkit.ps1 -Option 2 -App IRDesktop
+    Installs just the Desktop Client (and its config), then applies its latest patches.
 
 .EXAMPLE
-    .\Install-ImageRight25R1.ps1 -Option 3
-
-.EXAMPLE
-    .\Install-ImageRight25R1.ps1 -Option 4
-
-.EXAMPLE
-    .\Install-ImageRight25R1.ps1 -Option 5.1
+    .\ImageRight-Toolkit.ps1 -Option 3
+    Applies the latest ImageRight patches only.
 
 .NOTES
-    Version      : 1.3.0
+    Version      : 2.0.0
     Baseline date: 2026-10-12
-    Target       : ImageRight 25R1 (Vertafore)
+    Target       : ImageRight 26R1 (Vertafore)
 
     Baseline behavior - changes from here should bump the version and be logged below:
       - Download is verified by SHA-256 hash against $ExpectedSha256 (no size comparison against the server).
         A hash mismatch fails the download immediately (no retry). The hash must be updated whenever the
         installer package changes.
         If the hash is missing/invalid the script refuses to download (fails closed).
+        The config package is verified the same way against $ConfigExpectedSha256 (also fails closed, and
+        must be updated whenever the config package changes).
       - BUILTIN\Users keeps FullControl on 'C:\Program Files (x86)\ImageRight' and 'C:\ProgramData\ImageRight'
-        (Vertafore requirement); the install flow (option 2) applies it to both folders.
-      - Install order of MSIs is critical and must not change.
+        (Vertafore requirement); the install flow (option 1) applies it to both folders.
+      - Install order of MSIs is critical and must not change ($CoreApps is in install order).
       - Browser extension policy push is disabled ($InstallBrowserExtensions = $false).
-      - Up-to-date threshold is $RequiredVersion (25.1.1.204).
+      - Expected versions are variables in the settings ($SuiteMinVersion 26.1, $DocConverterMinVersion 9.0,
+        $SagittaMinVersion 1.5; an app is current on that major.minor or later). Update them when versions change.
 
     Run modes:
-      - Interactive runs show a menu: 1 = Apply ImageRight 25R1 Updates, 2 = Install ImageRight 25R1 and
-        Updates, 3 = Uninstall ImageRight, 4 = ImageRight Config Check, 5 = ImageRight Config Update
-        (then 1 = THGx or 2 = RIV), 6 = ImageRight Permissions Check, 7 = Destructive ImageRight Removal,
-        Q = quit. The menu returns after
-        each option finishes and repeats until
-        Q is chosen. State (reboot flag, failure counts, BITS fallback flag) is reset for every run, and the
-        transcript in $TranscriptPath is appended to after the first run so earlier output is kept.
-      - With -Option, or when not interactive, the script runs that one option and exits (no menu loop).
-      - -Option 1, 2, 3, 4, 5.1, 5.2, 6, or 7 skip the menu for automation (Intune, SCCM, RMM). With no -Option and no
-        interactive console, option 2 is used, which matches how earlier versions behaved. Passing -Option
-        explicitly in your deployment tool is recommended.
-      - -TestBits is handled before the menu and never shows it.
-      - Option 1 does not run the version check, download, or install steps, leaves any installer zip
-        from an interrupted run in place, and prints no cleanup or closing summary lines.
-      - Option 3 (force uninstall) stops ImageRight/Sagitta processes and the installer service, runs
-        msiexec /x for every product whose name matches *ImageRight* or $SagittaDisplayNamePattern, then
-        deletes the folders in $ForceRemoveFolders (retrying locked files). It continues past individual
-        failures so the folders are still removed, then exits 1 if anything failed. It does not touch
-        per-user data (AppData), HKCU, or ImageRight registry keys outside Add/Remove Programs. Confirm the
-        Sagitta Launcher's Add/Remove Programs name matches the pattern before relying on it.
-      - Option 4 (config check) only reads the config files in $IRConfigFiles and reports, per file, whether
-        it is present and which database it points to ($ConfigDatabases identifying strings: THGx,
-        Riverlands, THG3). A file matching several strings is a multi-database instance and is noted, not
-        failed. Required files must exist; optional files belong to companion apps and are noted only. Each
-        app, core (Desktop, Installer Service, Connect, AMS360 Link) and companion (EMC, Workflow Studio,
-        Scanner, Configuration Editor), is also looked up in Add/Remove Programs by the AppName in
-        $IRConfigFiles and reported as YES or NO (the config file has its own line, so the app line says
-        nothing about it). A companion app that is installed but has no config file is flagged on the config
-        line but does not fail the check; a missing core config always fails. A config with a RequiredText
-        (AMS360Link.exe.config) is checked for that literal text instead of a database string and reported
-        as "AMS360 Pointer" (FOUND / NOT FOUND). It
-        does not close ImageRight and prints only the check report (no cleanup or closing summary lines).
-        Exit 0 = pass, 1 = any issue.
-      - Option 5 (config update, 5.1 THGx / 5.2 RIV) downloads the config package ($ConfigPackageUrl, BITS
-        with Invoke-WebRequest fallback, not hash-verified), extracts it, backs up each present config to
-        $ConfigBackupRoot\<timestamp>, replaces it with the file from the THGx or RIV folder of the package,
-        then re-runs the check. A missing required config is copied in if its application folder exists;
-        if the folder is missing the application is reported as not installed (no folders are created).
-        Missing optional configs are skipped. The downloaded zip and extracted folder are removed afterward,
-        quietly, with no cleanup or closing summary lines (backups are kept; set $ConfigKeepPackage to keep
-        the package, in which case a note says so). ImageRight is not closed; a warning
-        is shown if it is running, since new configs apply after it is restarted. Exit 0 = success, 1 = any
-        update error or failed re-check.
-      - Option 6 (permissions check) verifies that BUILTIN\Users (S-1-5-32-545) has an Allow Full Control
-        rule that applies to the folder, its subfolders, and its files on 'C:\Program Files (x86)\ImageRight'
-        and 'C:\ProgramData\ImageRight'. Where it is already present there is nothing to do. Where it is
-        missing, the same Set-IRFolderPermissions routine the install flow uses (option 2) grants it, and the
-        folder is re-checked. A folder that does not exist is reported and fails the check (nothing to apply).
-        ImageRight is not closed. Exit 0 = pass, 1 = any problem. It runs without prompts, so it works with
-        -Option 6 in non-interactive sessions.
-      - Option 7 (destructive removal) is the last resort when option 3 cannot uninstall the apps. It does
-        NOT run any uninstaller. It stops ImageRight/Sagitta processes and the installer service, then scans
-        for items whose names start with a term in $DeepRemoveTerms (plus names and install folders found in
-        Add/Remove Programs) in: Program Files, ProgramData, AppData, Start Menu, and Desktop folders; the
-        SOFTWARE registry hives (also under a matching publisher folder/key); Add/Remove Programs entries;
-        Windows Installer product registrations (so a later reinstall isn't blocked); and services.
-        Matching scheduled tasks are reported but never removed (see below). The findings are listed with
-        nothing selected by default and you
-        choose which to delete (Ids, ranges, 'all', or blank for none). Deletion is PERMANENT with no backup
-        or undo. Matching is name-based, so review every finding. It refuses to run when not interactive.
-        Limits: HKCU and AppData are scanned only for the account running the script, and other users'
-        profiles are not scanned. Services are deleted with sc.exe (open handles may need a reboot). Exit 0 =
-        nothing found / nothing selected / all removed, 1 = any failure.
-      - Windows directory protection (option 7): nothing inside C:\Windows, %windir%, %SystemRoot%, or any
-        subfolder is ever deleted. This is enforced three times: (1) findings inside Windows are never
-        offered; (2) each folder/file is re-checked immediately before deletion and skipped if it is inside
-        Windows; (3) any junction or symbolic link that is the item, a parent of it, or inside it and points
-        into Windows (or whose target can't be determined) makes the whole item refuse to delete. Links
-        inside a tree are removed as links first, so a delete can never follow one into another folder.
-        Unresolvable paths are treated as protected. Scheduled tasks are stored under
-        C:\Windows\System32\Tasks, so matching tasks are only listed for manual removal. Services and
-        registry keys are registry edits (not file deletions) and are still removed when selected.
-      - Always-excluded items (option 7): anything named in $DeepExcludeNames (currently SharedAccess and
-        shpamsvc) is never listed or offered, whatever type it is (service, or any file, folder, or registry
-        path with that name as a segment). Each selected item is also re-checked right before deletion.
+      - Menu and automation: an interactive run shows the menu and returns to it after each option until Q. With
+        -Option, or when not interactive, the script runs that one option and exits (option 1 if no -Option was
+        given). A plain -Option 6 asks which config set (interactive only); automation uses 6.1 or 6.2. State is
+        reset for every run, and the log in $LogPath is appended to after the first run.
+      - Option 1 (install) is the full flow described above, including the optional app upgrades and patching.
+      - Option 2 (single app) installs one app. Interactively a menu lists the nine suite apps by name (1-9) and 0 for the
+        optional apps (the Scanner, or the Enterprise Management Console and Workflow Studio together); automation
+        passes -App. An app that is not
+        installed is installed; one installed below the version being installed is uninstalled and reinstalled; one
+        already at or above it is skipped. An app that has a config file gets that config installed too (see
+        Configuration install). The patch step then runs for just that app (an app with no patch skips it);
+        -SkipPatches skips it.
+      - Option 3 (updates) only runs the patch step: no version check, download, or install, and no cleanup lines.
+      - Option 4 (uninstall) stops ImageRight, uninstalls ImageRight and the Sagitta Launcher, and deletes
+        $ForceRemoveFolders. It continues past individual failures, then exits 1 if anything failed. Per-user
+        data (AppData, HKCU) is not touched. Confirm the Sagitta Launcher's Add/Remove Programs name matches
+        $SagittaDisplayNamePattern before relying on it.
+      - Option 5 (health check) is a short, read-only report. It always looks for the core apps ($CoreApps: the nine
+        suite apps in $BaseApps plus the Sagitta Launcher, found by their Add/Remove Programs names) and shows each
+        with its version: green when present, yellow when it is below the app's version line (26.1.* for the suite
+        apps, 9.0.* for the Document Converter, 1.5.* for the Sagitta Launcher; the settings variables), and red as NOT
+        INSTALLED when missing. Any other ImageRight products (Add/Remove Programs entries named ImageRight) are
+        listed with their versions too (the optional apps are held to 26.1.*, the rest are always green). Then comes one line per config in $IRConfigFiles with the database
+        it points to ($ConfigDatabases) or its problem; configs for companion apps that aren't installed share a
+        single line. A missing core app or core config fails the check; a multi-database file or an absent companion
+        app does not. Apps that need an update are named in the result area ("PASS - 2 app(s) need to be updated" or
+        a note under FAIL) but do not change the exit code. Exit 0 = pass, 1 = any issue. (The detailed per-file report is what the install and config
+        update options write to the log.)
+      - Option 6 (config update) downloads the config package, backs up each present config to
+        $ConfigBackupRoot\<timestamp>, replaces it with the THGx (6.1) or RIV (6.2) file, then re-runs the check.
+        After the files are replaced, every running ImageRight service (name or display name contains ImageRight, plus
+        $PrintServiceName) is restarted; services that aren't running are left alone and a restart problem is only a
+        warning. The downloaded package is removed afterward (set $ConfigKeepPackage to keep it). Exit 0 = success,
+        1 = any update error or failed re-check.
+      - Option 7 (permissions check) verifies that BUILTIN\Users has Full Control on the ImageRight folders and
+        applies it with the same routine the install flow uses where it is missing. A missing folder fails the
+        check. It needs no prompts, so it works non-interactively. Exit 0 = pass, 1 = any problem.
+      - Option 8 (destructive removal) is the last resort when option 4 fails. It does not run any uninstaller: it
+        scans by name (starting with $DeepRemoveTerms, plus names found in Add/Remove Programs) for files, registry
+        keys, Windows Installer registrations, and services, lists the findings with nothing selected, and
+        permanently deletes the ones you choose (no backup). Nothing inside C:\Windows is ever deleted (including
+        through junctions or links), matching scheduled tasks are only listed, and $DeepExcludeNames (SharedAccess,
+        shpamsvc) is never offered. Interactive sessions only. Exit 0 = nothing found, nothing selected, or all
+        removed; 1 = any failure.
 
-    Patching (Step 8):
+    Configuration install (option 1):
+      - The installer zip no longer contains config files. Option 1 downloads the config package
+        ($ConfigPackageUrl) and installs the matching configs (see below), using the
+        same logic as option 6 (Update-ImageRightConfigs), except that nothing is backed up: each present
+        config (the defaults the MSIs just installed) is simply overwritten from the package folder, since
+        those defaults hold nothing worth keeping. A missing required config is
+        copied in; companion configs for apps that aren't installed are skipped. For an install the missing
+        folder (for example C:\ProgramData\ImageRight\Integration) is created.
+      - The config package is downloaded, extracted, and checked for the config files of the apps being upgraded in
+        steps 3-4, before anything is uninstalled, so a missing package never leaves a machine without them. Step 7
+        then installs those configs and re-checks them; any error or failed check stops the run with exit code 1.
+        Only the configs of the apps just upgraded are touched. The downloaded package is removed during cleanup. (Option 6 still backs up before replacing.)
+      - Which set is installed: -riv forces RIV. Otherwise, before anything is removed, the script reads the config
+        files already on the machine (the $IRConfigFiles entries, using the $ConfigDatabases strings): all THGx
+        means the THGx set, all Riverlands means the RIV set, so an upgrade keeps each machine on its own database.
+        With no existing configs it installs THGx. Option 2 uses the same rule for an app that has a config file.
+        If the existing configs match no single set (a multi-database instance, a database with no set such as
+        THG3, an unreadable file, or a mix of databases), option 1 saves them to $ConfigBackupRoot\upgrade-<timestamp>
+        and puts the files of the upgraded apps back after the install instead of replacing them (option 2 warns and uses
+        THGx). Option 6 and -riv are how to move a machine to a different set. -riv is valid with options 1 and 2.
+
+    Console output and the log:
+      - The console is kept short: step headers, the key milestones (the version decision, what is being
+        downloaded, installed, or removed, and each result), every warning and error, and a one-line summary for
+        the config and patch work (for example "THGx configs: 4 replaced, 1 copied, 4 skipped, 0 error(s)" and
+        "Patching: 3 installed, 4 already installed, 0 failed"). Everything else is hidden from the console.
+      - Nothing is lost: $LogPath (C:\Temp\Debug.txt) receives ALL output with a timestamp and level on every
+        line (STEP / INFO / OK / WARN / OUT), including the per-file config reports, the config check, the patch
+        discovery details and summary table, and every message hidden from the console. The first run of a
+        session overwrites it; later runs from the menu append. msiexec also keeps its own verbose log for each
+        MSI in $MsiLogFolder.
+      - Add -Verbose to put every message back on the console (the log is the same either way). Options 5
+        (health check) and 7 (permissions check) are reports, so they still print their full report on the console.
+      - When a hidden report finds a problem the console shows a warning with the count and the log path.
+      - Patch and config package downloads show the file name and its size ("Downloaded IRDesktop.Patch.....msp
+        (12.3 MB)", "Downloaded IR-Configs.zip (480 KB)") instead of BITS progress lines; the BITS progress is
+        still written to the log. The installer and optional app packages are large, so they keep their progress.
+
+    Packages and optional apps:
+      - Option 2 installs from two downloads. The nine suite MSIs (IRDocumentConverter, ImageRight.PDFPrinter,
+        IRDesktop, FrontEnd, IRConnect, IRAdobePlugin, IRMicrosoftAddIn, IRInstallerService, IRBrowserPlugin) come
+        from the installer package ($ZipUrl). The optional apps (IRScanner, IRAdmin, IRWFStudio) come from a separate
+        package ($AdminZipUrl, extracted to $AdminFolder). Both are SHA-256 verified ($ExpectedSha256,
+        $AdminExpectedSha256). $BaseApps and $OptionalApps list each app's MSI, the config entries it owns in
+        $IRConfigFiles, and its patch prefix.
+      - Apps with a config file: IRDesktop, IRInstallerService, IRConnect, FrontEnd (the two AMS360 Link files),
+        IRScanner, IRAdmin (the EMC config), and IRWFStudio. The config is copied from the config package (the set the
+        machine already uses, or RIV with -riv), creating its folder if needed, without a backup. The other apps have
+        no config file. IRDocumentConverter, ImageRight.PDFPrinter, and IRInstallerService have no patch defined.
+      - The product name is read from the MSI to find an installed copy. An installed copy is current when it is on
+        the app's version line or later (MinVersion: 26.1.* for most apps, 9.0.* for the Document Converter), so a
+        patched build counts as current and the app is skipped; anything older is uninstalled and reinstalled.
+      - Option 1 never installs an optional app that isn't there. In step 2 it checks each installed one: only those
+        below $SuiteMinVersion (26.1.*) are upgraded (the core upgrade leaves the optional apps alone). Their package
+        is downloaded and verified in steps 3-4, before anything is removed, and step 8 installs them and their configs.
+        A failure there is a warning that still lets patching run, but it makes the run exit 1.
+
+    Patching (Step 9):
       - Runs on every execution, after the base install (or on its own when ImageRight is already
         current). Finds the newest patch for each ImageRight component on the vendor release notes page
         ($PatchReleaseNotesUrl) and applies only what is missing on this machine.
+      - Option 2 runs this same step after installing, limited to the patches for the app it installs. Patches for
+        other apps are not looked up or downloaded.
       - Required components (expected everywhere) log a warning if the base app is missing; optional
         components are skipped quietly when the base app is not installed.
       - Detection gate: the base apps are detected first. If none are installed, the step ends before the
@@ -215,6 +243,9 @@
         (e.g. 'ImageRight Desktop Patch'), so the name note in the console only appears when an .msp
         registers under an unexpected name. The name carries no version, so it is NOT used to skip a
         download; whether a patch is applied is always decided by its patch code.
+      - Options 1 and 3: after every patch run (whether or not any patch was installed) the $PrintServiceName service
+        is restarted when it is running and started when it is not. A problem with the service is a warning only.
+        Nothing is done to the service with -SkipPatches or in option 2.
       - Patch failures are logged as warnings and do not change the exit code. Failed .msp files are kept
         in $PatchDestination for investigation. Use -SkipPatches to skip this step.
       - Patch msiexec logs are written to $MsiLogFolder alongside the base install logs.
@@ -225,73 +256,64 @@
         unavailable or fails, the script falls back to Invoke-WebRequest. After a BITS failure, BITS is
         skipped for the rest of the run. The SHA-256 check applies regardless of download method.
 
-    Change log:
+    Change log (option numbers in the 1.x entries are the numbers of their time; see 2.0.0 for the mapping):
       1.0.0  2026-10-12  Initial commit.
-      1.1.0  2026-10-20  Downloads now use BITS (Start-BitsTransfer) with progress reporting; Invoke-WebRequest is
-                         retained as a fallback if BITS is unavailable or fails. Added -TestBits switch to test only
-                         the BITS download path (no install). Added Step 8: ImageRight patching, which discovers the
-                         latest .msp patches on the vendor release notes page, checks the machine first, then
-                         downloads, installs, verifies, and cleans up only what is needed. It runs on every
-                         execution (including when the base install is already current), patch failures are
-                         warnings that don't affect the exit code, and -SkipPatches skips it. Added
-                         $PatchRegisteredNames (patch prefix -> registered display name) for every patch prefix so
-                         the name-mismatch console note only appears for an unexpected name. Fixed compressed-GUID
-                         char concatenation in the packed product/patch code conversion. Added a run-mode menu
-                         (1 = Apply IR25R1 updates, 2 = Install IR25R1 and update) with -Option to skip it for
-                         automation; a non-interactive session without -Option defaults to option 2. Added option 3:
-                         force uninstall of ImageRight and the Sagitta Launcher plus deletion of
-                         'C:\Program Files (x86)\ImageRight' and 'C:\ProgramData\ImageRight', which runs immediately
-                         (no confirmation prompt); -SkipPatches is valid with option 2 only. Fixed an error when
-                         quitting from the menu (the resolved choice is kept in $RunMode instead of reassigning the
-                         validated $Option parameter).
-      1.2.0  2026-10-23  Integrated the ImageRight config check/update script: option 4 = IR Configuration Check
-                         (read-only report) and option 5 = IR Configuration Update with sub-options 5.1 = THGx and
-                         5.2 = RIV. -Option now accepts 1, 2, 3, 4, 5, 5.1, and 5.2 (string). Options 4 and 5 do not
-                         close running ImageRight processes, and the config package download uses the shared
-                         BITS-with-fallback downloader. Options 1, 4, and 5 print no cleanup step, MSI log/transcript
-                         paths, or closing "Finished with exit code" line (they show 2, 2, and 4 steps; option 5
-                         still removes its downloaded package quietly and reports any failure to remove it). The
-                         patch process is gated on app detection: the base apps are detected first, before the
-                         release notes page is fetched. If none are installed, patching ends immediately with
-                         nothing downloaded, and patches for apps that aren't installed are never looked up,
-                         downloaded, or checked. The interactive menu now loops: after each option finishes it
-                         returns to the menu until Q is selected. -Option and non-interactive runs still run once
-                         and exit. Run logic moved into Invoke-RunMode with per-run state reset; the transcript is
-                         appended after the first run. Quitting exits with the last run's exit code (0 if nothing
-                         was run).
-      1.3.0  2026-11-04  Added option 7, Destructive ImageRight Removal, for when option 3 cannot uninstall the apps.
-                         Built from the Revo-style deep uninstaller (leftover-only mode, no uninstaller run): scans
-                         files, folders, registry, services, and Windows Installer product registrations by name,
-                         shows the findings for selection (nothing pre-selected), and permanently deletes the chosen
-                         items. Interactive sessions only. Never deletes anything inside C:\Windows or its
-                         subfolders: findings there are excluded, every folder/file is re-checked right before
-                         deletion, and any junction/symlink that reaches into Windows blocks the item (links inside
-                         a tree are removed as links, never followed). Matching scheduled tasks are only listed, not
-                         removed, because their definitions live under C:\Windows\System32\Tasks. SharedAccess and
-                         shpamsvc are never listed or removed ($DeepExcludeNames).
-                         The config checker (option 4, and the re-check after option 5) now reports whether each core
-                         and companion app is installed (App Installed: YES/NO, via the AppName on each entry in
-                         $IRConfigFiles), with separate "Core apps" and "Companion apps" summaries; pass/fail rules
-                         are unchanged. Menu titles: 1 = Apply ImageRight 25R1 Updates, 2 = Install ImageRight 25R1 and
-                         Updates, 3 = Uninstall ImageRight, 4 = ImageRight Config Check, 5 = ImageRight Config
-                         Update, 6 = ImageRight Permissions Check, 7 = Destructive ImageRight Removal. The config
-                         checker and config update also
-                         cover AMS360Link.exe.config (C:\ProgramData\ImageRight\Integration), the secondary config
-                         that accompanies AMS360Link.config. It has no database string, so the checker verifies the
-                         file is present and contains the text
-                         <value>C:\ProgramData\ImageRight\Integration\AMS360Link.config</value> instead, reported
-                         as "AMS360 Pointer". Added option 6, ImageRight Permissions Check: verifies BUILTIN\Users
-                         (S-1-5-32-545) has Full Control on 'C:\Program Files (x86)\ImageRight' and
-                         'C:\ProgramData\ImageRight' and, where it is missing, applies it with the same logic as the
-                         install flow (Set-IRFolderPermissions now takes an optional -Path). Option 2 now applies the
-                         same permission to both ImageRight folders, including 'C:\ProgramData\ImageRight'.
+      1.1.0  2026-10-20  - Downloads use BITS with Invoke-WebRequest as a fallback (and a -TestBits switch, removed in 2.0.0).
+                         - Patching step: finds the latest ImageRight patches (.msp) on the vendor release notes page,
+                           checks the machine first, and installs only what is needed. Runs on every execution;
+                           failures are warnings; -SkipPatches skips it.
+                         - Run-mode menu with -Option (1 = updates, 2 = install; non-interactive runs use 2), plus a
+                           force-uninstall option (3).
+                         - Fixes: patch/product code packing, and an error when quitting from the menu.
+      1.2.0  2026-10-23  - Config check (4) and config update (5.1 THGx / 5.2 RIV) options.
+                         - Patching is gated on detecting the base apps first, so nothing is downloaded for apps that
+                           aren't installed.
+                         - The menu loops until Q; run logic moved into Invoke-RunMode with per-run state; options
+                           1, 4, and 5 print no cleanup lines.
+      1.3.0  2026-11-04  - Destructive removal option (7): deletes selected ImageRight/Sagitta leftovers without running
+                           uninstallers; never touches C:\Windows; SharedAccess and shpamsvc are never offered.
+                         - Config checker reports whether each app is installed and checks AMS360Link.exe.config
+                           (the "AMS360 Pointer"); permissions check option (6) for BUILTIN\Users Full Control, which
+                           the install flow now applies to both ImageRight folders.
+                         - Configs come from a separate config package (THGx by default, RIV with -riv) instead of the
+                           installer zip, fetched and verified before the uninstall; the install flow does not back up
+                           the default configs.
+      2.0.0  2026-12-04  Major rewrite into an ImageRight toolkit for 26R1.
+                         - Updated for the 26R1 release (package, release notes, hashes, required version, labels); the
+                           script file is now ImageRight-Toolkit.ps1.
+                         - Option 1 now looks at every core app, not just ImageRight Desktop, and only the apps that are
+                           missing or below their expected version are uninstalled and reinstalled (in install order),
+                           with configs for just those apps. The expected versions (26.1, 9.0 for the Document
+                           Converter, 1.5 for the Sagitta Launcher) are variables in the settings.
+                         - Menu reworked: 1 Install ImageRight Suite, 2 Install Single ImageRight App (any one app in the
+                           suite, or the optional apps, chosen from a submenu or with -App), 3 Install ImageRight
+                           Updates, 4 Uninstall, 5 Config Check, 6 Config Update (6.1 THGx / 6.2 RIV), 7 Permissions
+                           Check, 8 Destructive Removal. Old numbers (1.x): update is now 3, install is now 1, and
+                           old 3 = 4, 4 = 5, 5 = 6, 6 = 7, 7 = 8.
+                         - Optional apps (Scanner, Enterprise Management Console, Workflow Studio) come from a SHA-256
+                           verified package: option 1 upgrades the ones already installed (new step 8). Option 2
+                           installs one app, installs its config file if it has one, and patches just that app; an
+                           app already on its version line (26.1.*, or 9.0.* for the Document Converter) is skipped.
+                           -SkipPatches works with options 1 and 2.
+                         - Configs: the config package is SHA-256 verified, and an upgrade keeps each machine on its
+                           existing THGx or RIV set (-riv forces RIV; configs that match neither are kept as they are).
+                         - Compact console output with a full log in $LogPath; -Verbose shows everything.
+                         - Option 5 is now a short health check: the core apps with their versions (green when present,
+                           yellow when below its version line and called out in the result, red and failing the
+                           check when missing), other ImageRight products, and one line per config file (the detailed
+                           config report still goes to the log).
+                         - Options 1 and 3 restart (or start) the IrPsPrintService service after every patch run, and option 6
+                           restarts the running ImageRight services after it replaces the configs.
+                         - Removed -TestBits (a BITS failure already falls back to Invoke-WebRequest).
 #>
 
 [CmdletBinding()]
 param(
-    [ValidateSet('1', '2', '3', '4', '5', '5.1', '5.2', '6', '7')][string]$Option,
-    [switch]$TestBits,
-    [switch]$SkipPatches
+    [ValidateSet('1', '2', '3', '4', '5', '6', '6.1', '6.2', '7', '8')][string]$Option,
+    [ValidateSet('IRDocumentConverter', 'ImageRight.PDFPrinter', 'IRDesktop', 'FrontEnd', 'IRConnect', 'IRAdobePlugin',
+                 'IRMicrosoftAddin', 'IRInstallerService', 'IRBrowserPlugin', 'IRScanner', 'IRAdminApps')][string]$App,
+    [switch]$SkipPatches,
+    [switch]$riv
 )
 
 $ErrorActionPreference = 'Stop'
@@ -300,31 +322,38 @@ $ProgressPreference    = 'SilentlyContinue'
 # ----------------------------------------------------------------------------
 # Settings
 # ----------------------------------------------------------------------------
-$ScriptVersion    = '1.3.0'                       # Keep in sync with Version in .NOTES above
+$ScriptVersion    = '2.0.0'                       # Keep in sync with Version in .NOTES above
 $AppDisplayName   = 'ImageRight Desktop'          # Must match DisplayName in Add/Remove Programs exactly
-$RequiredVersion  = [version]'25.1.1.204'         # Installed version >= this is treated as up to date
+# --- Expected versions (change these when the versions change) ---
+# An installed app is current when it is on this major.minor or later (26.1 means 26.1.*). Used by option 1 (which core
+# apps need to be installed or upgraded), option 2 (skip an app that is already current), and the health check.
+$SuiteMinVersion        = [version]'26.1'         # the ImageRight suite apps and the optional apps
+$DocConverterMinVersion = [version]'9.0'          # the Document Converter has its own numbering
+$SagittaMinVersion      = [version]'1.5'          # the Sagitta Launcher
 $TempRoot         = 'C:\Temp'
-$ZipUrl           = 'https://eusthginfrastructure.blob.core.windows.net/thg-software-deploy/25R1.zip'
-$ZipPath          = Join-Path $TempRoot '25R1.zip'
-$InstallerFolder  = Join-Path $TempRoot 'IR25R1'
+$ZipUrl           = 'https://eusthginfrastructure.blob.core.windows.net/thg-software-deploy/26R1.zip'
+$ExpectedSha256   = 'AB002070C68B04F640E7CF348D8ADE8F165A09C979C2A7194E20AF0DF87B1D1F'   # SHA-256 of 26R1.zip; update with every package change
+$ZipPath          = Join-Path $TempRoot '26R1.zip'
+$InstallerFolder  = Join-Path $TempRoot 'IR26R1'
 $MsiLogFolder     = Join-Path $TempRoot 'ImageRightInstallLogs'
-$TranscriptPath   = Join-Path $TempRoot 'Debug.txt'
+$LogPath          = Join-Path $TempRoot 'Debug.txt'            # Receives ALL output (the console only shows the key lines)
 $IRFolderPath     = 'C:\Program Files (x86)\ImageRight'
 $IRServiceName    = 'ImageRightInstallerService'
+$PrintServiceName = 'IrPsPrintService'          # restarted (or started) after the patch step of options 1 and 3
 
-# --- ImageRight folder permissions (option 6) ---
+# --- ImageRight folder permissions (option 7) ---
 $IRPermissionSid     = 'S-1-5-32-545'            # BUILTIN\Users must have Full Control on the folders below (Vertafore requirement)
 $IRPermissionFolders = @(
     'C:\Program Files (x86)\ImageRight',
     'C:\ProgramData\ImageRight'
 )
 $DownloadRetries  = 3
-$BitsJobName      = 'ImageRight25R1Download'
+$BitsJobName      = 'ImageRight26R1Download'
 $BitsNoProgressTimeoutSec = 120                  # Fail the BITS transfer if no bytes move for this long
 $BitsReportIntervalSec    = 10                   # How often BITS progress is printed to the console
 
-# --- ImageRight patching (Step 8) ---
-$PatchReleaseNotesUrl     = 'https://help.vertafore.com/imagerightbrowserclient/content/releasenotes_25r1.htm'
+# --- ImageRight patching (Step 9) ---
+$PatchReleaseNotesUrl     = 'https://help.vertafore.com/imagerightbrowserclient/content/releasenotes_26r1.htm'
 $PatchDestination         = 'C:\Temp\IR_Patches'
 $PatchSkipOptional        = $false               # $true = don't process the optional list at all
 $PatchCleanupDelaySeconds = 5                    # Wait before cleanup (and between retries) so file locks can clear
@@ -366,9 +395,8 @@ $PatchRegisteredNames = @{
     'IRAdmin.Patch'          = 'ImageRight Enterprise Management Console Patch'
     'IRScanner.Patch'        = 'ImageRight Scanner Patch'
 }
-$ExpectedSha256   = '021BD998CEED29F43883739ED08FCFE00A0E55BEBAE9C49765296D0CD8BBBD37'   # SHA-256 of 25R1.zip; update with every package change
 
-# --- Force uninstall (option 3) ---
+# --- Force uninstall (option 4) ---
 $SagittaDisplayNamePattern = '*Sagitta*Launcher*'   # Add/Remove Programs name of the Sagitta Launcher (wildcards ok)
 $ForceRemoveFolders        = @(
     'C:\Program Files (x86)\ImageRight',
@@ -377,8 +405,9 @@ $ForceRemoveFolders        = @(
 $ForceRemoveRetries        = 3                      # Attempts to delete a folder whose files are locked
 $ForceRemoveDelaySeconds   = 5
 
-# --- IR configuration check / update (options 4 and 5) ---
+# --- IR configuration check / update (options 5 and 6) ---
 $ConfigPackageUrl      = 'https://eusthginfrastructure.blob.core.windows.net/thg-software-deploy/IR-Configs.zip'
+$ConfigExpectedSha256  = '6DD3F1C197F50EA82E11D001FCEF511795D20E21E77455CA0D314EC5BDF462CE'   # SHA-256 of IR-Configs.zip; update with every config package change
 $ConfigZipPath         = Join-Path $TempRoot 'ImageRightConfigs.zip'
 $ConfigExtractPath     = Join-Path $TempRoot 'ImageRightConfigs'
 $ConfigBackupRoot      = Join-Path $TempRoot 'ImageRightConfigBackup'
@@ -389,6 +418,13 @@ $ConfigDatabases = [ordered]@{
     '3033888'  = 'THGx'
     '1005220'  = 'Riverlands'
     '1019668a' = 'THG3'
+}
+
+# Database name found in an existing config -> config package profile. A database with no entry here (for example THG3)
+# has no config set in the package, so an existing config that points to it is kept as it is during an upgrade.
+$ConfigDatabaseProfiles = @{
+    'THGx'       = 'THGx'
+    'Riverlands' = 'RIV'
 }
 
 # Update option -> folder name inside the config package
@@ -415,7 +451,50 @@ $IRConfigFiles = @(
     [PSCustomObject]@{ Name = 'ImageRight Configuration Editor'; Required = $false; AppName = 'ImageRight Configuration Editor'; Path = 'C:\Program Files (x86)\ImageRight\Clients\imageright.configuration.editor.exe.config' }
 )
 
-# --- Destructive removal (option 7) ---
+# --- Optional apps: Scanner, Enterprise Management Console, Workflow Studio (option 2, and the option 1 upgrade) ---
+$AdminZipUrl         = 'https://eusthginfrastructure.blob.core.windows.net/thg-software-deploy/IR26R1-Admin.zip'
+$AdminExpectedSha256 = '06B9CCB9C42A6BDE69450F48C5491CE9107F6C183F1D0B7892BF62C6D52EE479'   # SHA-256 of IR26R1-Admin.zip; update with every package change
+$AdminZipPath        = Join-Path $TempRoot 'IR26R1-Admin.zip'
+$AdminFolder         = Join-Path $TempRoot 'IR26R1-Admin'          # the zip extracts to this folder, which holds the MSIs
+
+
+# Key = short id. Name = display name for messages. AppName = Add/Remove Programs name (wildcards ok). Msi = file in the
+# admin package folder. ConfigNames = the $IRConfigFiles entries (by Name) that belong to the app. PatchPrefix = the prefix in
+# $PatchOptionalApps, used to patch just this app after option 2. Package = which download holds the MSI. MinVersion = the
+# version line the app should be on: an installed copy at that major.minor or later (26.1.*) is current.
+$OptionalApps = @(
+    [pscustomobject]@{ Key = 'Scanner';  Name = 'ImageRight Scanner';                       AppName = 'ImageRight Scanner';                       Msi = 'IRScanner.msi';  ConfigNames = @('ImageRight Scanner');         PatchPrefix = 'IRScanner.Patch'; Package = 'Admin'; MinVersion = $SuiteMinVersion }
+    [pscustomobject]@{ Key = 'Admin';    Name = 'ImageRight Enterprise Management Console'; AppName = 'Imageright Enterprise Management Console'; Msi = 'IRAdmin.msi';    ConfigNames = @('ImageRight EMC');             PatchPrefix = 'IRAdmin.Patch'; Package = 'Admin'; MinVersion = $SuiteMinVersion }
+    [pscustomobject]@{ Key = 'WFStudio'; Name = 'ImageRight Workflow Studio';               AppName = 'ImageRight Workflow Studio';               Msi = 'IRWFStudio.msi'; ConfigNames = @('ImageRight Workflow Studio'); PatchPrefix = 'IRWFStudio.Patch'; Package = 'Admin'; MinVersion = $SuiteMinVersion }
+)
+
+# Apps option 2 can install one at a time from the installer package ($ZipUrl). Msi = file in $InstallerFolder. The
+# name used to find an installed copy, and the version it must reach, are read from the MSI itself. ConfigNames = the
+# $IRConfigFiles entries installed with the app (none for an app without a config file). PatchPrefix = the prefix in
+# $PatchRequiredApps used to patch just this app ($null = no patch is defined for it). MinVersion = the version line the
+# app should be on: an installed copy at that major.minor or later is current (26.1 means 26.1.*; the Document Converter
+# has its own numbering, 9.0.*).
+$BaseApps = @(
+    [pscustomobject]@{ Key = 'IRDocumentConverter';   Name = 'ImageRight Document Converter'; Msi = 'IRDocumentConverter.64.msi';   Package = 'Installer'; MinVersion = $DocConverterMinVersion; ConfigNames = @();                                                                    PatchPrefix = $null }
+    [pscustomobject]@{ Key = 'ImageRight.PDFPrinter'; Name = 'ImageRight PDF Printer';        Msi = 'ImageRight.PDFPrinter.64.msi'; Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @();                                                                    PatchPrefix = $null }
+    [pscustomobject]@{ Key = 'IRDesktop';             Name = 'ImageRight Desktop';            Msi = 'IRDesktop.msi';                Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @('ImageRight Desktop');                                         PatchPrefix = 'IRDesktop.Patch' }
+    [pscustomobject]@{ Key = 'FrontEnd';              Name = 'ImageRight Front End Integration'; Msi = 'FrontEnd.msi';                 Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @('ImageRight AMS360 Link', 'ImageRight AMS360 Link (exe config)'); PatchPrefix = 'FrontEnd.Patch' }
+    [pscustomobject]@{ Key = 'IRConnect';             Name = 'ImageRight Connect';            Msi = 'IRConnect.msi';                Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @('ImageRight Connect');                                         PatchPrefix = 'IRConnect.Patch' }
+    [pscustomobject]@{ Key = 'IRAdobePlugin';         Name = 'ImageRight Adobe Plug-In';      Msi = 'IRAdobePlugin.msi';            Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @();                                                                    PatchPrefix = 'IRAdobe.Patch' }
+    [pscustomobject]@{ Key = 'IRMicrosoftAddin';      Name = 'ImageRight Microsoft Add In';   Msi = 'IRMicrosoftAddIn.msi';         Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @();                                                                    PatchPrefix = 'IRMicrosoftAddIn.Patch' }
+    [pscustomobject]@{ Key = 'IRInstallerService';    Name = 'ImageRight Installer Service';  Msi = 'IRInstallerService.msi';       Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @('ImageRight Installer Service');                               PatchPrefix = $null }
+    [pscustomobject]@{ Key = 'IRBrowserPlugin';       Name = 'ImageRight Browser Plug-in';    Msi = 'IRBrowserPlugin.msi';          Package = 'Installer'; MinVersion = $SuiteMinVersion; ConfigNames = @();                                                                    PatchPrefix = 'IRBrowser.Patch' }
+)
+
+# The core apps, IN INSTALL ORDER (the order is critical and must not change): the suite apps above, with the Sagitta
+# Launcher between the Installer Service and the Browser Plugin (it is not offered one at a time by option 2). Option 1
+# installs or upgrades the ones that are missing or behind, in this order, and the health check looks for all of them.
+# AppName = the Add/Remove Programs name (wildcards ok) when it differs from Name.
+# 1638 = another version of this product is already installed; not an error for the launcher.
+$SagittaLauncher = [pscustomobject]@{ Key = 'SagittaLauncher'; Name = 'Sagitta Launcher'; AppName = $SagittaDisplayNamePattern; Msi = 'Sagitta.Launcher.msi'; Package = 'Installer'; ConfigNames = @(); PatchPrefix = $null; MinVersion = $SagittaMinVersion; ExtraOkCodes = @(1638) }
+$CoreApps = @($BaseApps[0..7]) + @($SagittaLauncher) + @($BaseApps[8])
+
+# --- Destructive removal (option 8) ---
 # Name prefixes matched (case-insensitive) against files, folders, registry keys, services, and scheduled
 # tasks. Names and install folders found in Add/Remove Programs are added to these automatically.
 $DeepRemoveTerms = @('ImageRight', 'Sagitta Launcher')
@@ -439,11 +518,11 @@ $DeepProtectedPaths = @(
     [Environment]::GetFolderPath('Desktop')
 ) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
 
-# Option 7 must NEVER delete anything inside these folders (or any of their subfolders), whatever the scan finds.
+# Option 8 must NEVER delete anything inside these folders (or any of their subfolders), whatever the scan finds.
 $DeepNeverDeleteRoots = @('C:\Windows', $env:windir, $env:SystemRoot) |
     Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') } | Sort-Object -Unique
 
-# Option 7 never lists or removes these (core Windows items that must be left alone). Matched case-insensitively
+# Option 8 never lists or removes these (core Windows items that must be left alone). Matched case-insensitively
 # against a service's name and against each segment of a file, folder, or registry path.
 $DeepExcludeNames = @('SharedAccess', 'shpamsvc')
 
@@ -453,34 +532,132 @@ $InstallBrowserExtensions = $false
 
 $script:RebootRequired = $false
 $script:BitsDisabled   = $false                  # Set after a BITS failure so remaining attempts use Invoke-WebRequest
-$script:TotalSteps     = 9                       # Adjusted for option 1 (patching only) after the mode is chosen
-$script:PatchStep      = 8
-$script:CleanupStep    = 9
+$script:TotalSteps     = 10                      # Adjusted per option after the mode is chosen
+$script:OptionalStep   = 8
+$script:PatchStep      = 9
+$script:CleanupStep    = 10
+$script:ShowDetail     = ($VerbosePreference -eq 'Continue')   # -Verbose shows every message on the console (the log always has them)
+$script:SuppressBitsProgress = $false           # True while patches download: the console shows the patch name and size instead of BITS progress
+$script:ConsoleMuteDepth = 0                     # >0 while a block of output is hidden from the console (see Invoke-Muted)
+$script:LogReady       = $false                  # True while a run is logging to $LogPath
+$script:ConfigPackageReady = $false              # Set once the config package has been downloaded, verified, and extracted this run
+$script:AdminPackageReady  = $false              # Same for the optional app (admin) package
+$script:InstallerPackageReady = $false           # Same for the installer package when option 2 installs a single app from it
 $script:UninstallFailureCount = 0
 $script:PatchFailureCount = 0
 
 # ----------------------------------------------------------------------------
 # Console output helpers
 # ----------------------------------------------------------------------------
+function Add-LogLine {
+    # Appends a line (or several) to the log with a timestamp and level. Silent if logging isn't active.
+    param(
+        [string]$Level = 'INFO',
+        [AllowEmptyString()][string]$Message = ''
+    )
+
+    if (-not $script:LogReady) { return }
+
+    try {
+        $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        $lines = if ($Message.Length -eq 0) { @('') } else { @($Message -split "\r?\n") }
+        $out   = foreach ($l in $lines) {
+            if ($l.Length -eq 0) { '' } else { '{0} [{1,-5}] {2}' -f $stamp, $Level, $l }
+        }
+        Add-Content -LiteralPath $LogPath -Value $out -Encoding UTF8 -ErrorAction Stop
+    }
+    catch { }
+}
+
+function Start-RunLog {
+    # Starts the log for a run: the first run of a session overwrites the file, later runs (from the menu) append.
+    try {
+        $dir = Split-Path -Path $LogPath -Parent
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+
+        $header = "===== {0}  script v{1}  {2}  {3}\{4} =====" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $ScriptVersion, $env:COMPUTERNAME, $env:USERDOMAIN, $env:USERNAME
+        if ($script:RunCount -le 1) {
+            Set-Content -LiteralPath $LogPath -Value $header -Encoding UTF8 -ErrorAction Stop
+        }
+        else {
+            Add-Content -LiteralPath $LogPath -Value @('', $header) -Encoding UTF8 -ErrorAction Stop
+        }
+        $script:LogReady = $true
+    }
+    catch {
+        $script:LogReady = $false
+        Write-Warn "Could not start the log at ${LogPath}: $($_.Exception.Message)"
+    }
+}
+
+function Invoke-Muted {
+    # Runs a script block with the console muted: whatever it prints still goes to the log, but not to the console.
+    # Returns the script block's output (for example an error count). -Verbose shows everything again.
+    param([Parameter(Mandatory = $true)][scriptblock]$ScriptBlock)
+
+    $script:ConsoleMuteDepth++
+    try     { & $ScriptBlock }
+    finally { $script:ConsoleMuteDepth-- }
+}
+
+function Write-Host {
+    # Replaces the built-in Write-Host so that everything the script prints also goes to the log, and so a block of
+    # output can be hidden from the console (Invoke-Muted) while the log still receives all of it.
+    [CmdletBinding()]
+    param(
+        [Parameter(Position = 0, ValueFromPipeline = $true)][AllowNull()][AllowEmptyString()][object]$Object,
+        [object]$Separator,
+        [System.ConsoleColor]$ForegroundColor,
+        [System.ConsoleColor]$BackgroundColor,
+        [switch]$NoNewline
+    )
+
+    process {
+        $text = if ($null -eq $Object) { '' } else { "$Object" }
+        Add-LogLine -Level 'OUT' -Message $text
+
+        if ($script:ConsoleMuteDepth -gt 0 -and -not $script:ShowDetail) { return }
+
+        $params = @{ Object = $text }
+        if ($PSBoundParameters.ContainsKey('ForegroundColor')) { $params['ForegroundColor'] = $ForegroundColor }
+        if ($PSBoundParameters.ContainsKey('BackgroundColor')) { $params['BackgroundColor'] = $BackgroundColor }
+        if ($NoNewline) { $params['NoNewline'] = $true }
+        Microsoft.PowerShell.Utility\Write-Host @params
+    }
+}
+
+# Console messages. Everything is written to the log. On the console: steps and warnings always; info/ok lines only when
+# they are marked -Key (the milestones and results), or when -Verbose is used.
 function Write-Step {
     param([int]$Number, [string]$Message)
-    Write-Host ""
-    Write-Host ("[{0}] [Step {1}/{2}] {3}" -f (Get-Date -Format 'HH:mm:ss'), $Number, $script:TotalSteps, $Message) -ForegroundColor Cyan
+    $line = "[Step {0}/{1}] {2}" -f $Number, $script:TotalSteps, $Message
+    Add-LogLine -Level 'STEP' -Message $line
+    Microsoft.PowerShell.Utility\Write-Host ""
+    Microsoft.PowerShell.Utility\Write-Host ("[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $line) -ForegroundColor Cyan
 }
 
 function Write-Info {
-    param([string]$Message)
-    Write-Host ("[{0}]     {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    param([string]$Message, [switch]$Key)
+    Add-LogLine -Level 'INFO' -Message $Message
+    if ($Key -or $script:ShowDetail) {
+        Microsoft.PowerShell.Utility\Write-Host ("[{0}]     {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message)
+    }
 }
 
 function Write-Ok {
-    param([string]$Message)
-    Write-Host ("[{0}]     {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Green
+    param([string]$Message, [switch]$Key)
+    Add-LogLine -Level 'OK' -Message $Message
+    if ($Key -or $script:ShowDetail) {
+        Microsoft.PowerShell.Utility\Write-Host ("[{0}]     {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Green
+    }
 }
 
 function Write-Warn {
     param([string]$Message)
-    Write-Host ("[{0}]     WARNING: {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Yellow
+    Add-LogLine -Level 'WARN' -Message $Message
+    Microsoft.PowerShell.Utility\Write-Host ("[{0}]     WARNING: {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Yellow
 }
 
 # ----------------------------------------------------------------------------
@@ -528,31 +705,27 @@ $UninstallRegistryPaths = @(
     'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
 )
 
-function Test-ImageRightUpToDate {
-    $app = Get-ItemProperty -Path $UninstallRegistryPaths -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -eq $AppDisplayName } |
-        Select-Object -First 1
-
-    if (-not $app) {
-        Write-Info "'$AppDisplayName' not detected. Proceeding with install."
-        return $false
+function Get-SuiteUpgradePlan {
+    # Option 1's decision. Looks at every core app ($CoreApps) and returns the status objects (App, Entry, State) of
+    # the ones that are missing, below their expected version (MinVersion), or whose version can't be read, in
+    # install order. Returns nothing when every core app is current. Only these apps are then uninstalled and
+    # reinstalled.
+    $needs = @(Get-CoreAppStatus | Where-Object { $_.State -in 'Missing', 'Outdated', 'Unknown' })
+    if ($needs.Count -eq 0) {
+        Write-Ok "All core apps are installed and on their expected version. Base install not needed." -Key
+        return
     }
 
-    $installed = $null
-    try { $installed = [version]$app.DisplayVersion } catch { }
-
-    if (-not $installed) {
-        Write-Warn "'$AppDisplayName' found but version '$($app.DisplayVersion)' could not be parsed. Proceeding with install."
-        return $false
+    Write-Info "$($needs.Count) core app(s) need to be installed or upgraded (only these are touched):" -Key
+    foreach ($n in $needs) {
+        switch ($n.State) {
+            'Missing'  { $why = 'not installed' }
+            'Outdated' { $why = "$($n.Entry.DisplayVersion) is below $(Format-VersionLine $n.App.MinVersion)" }
+            default    { $why = "version '$($n.Entry.DisplayVersion)' could not be read" }
+        }
+        Write-Info "  $($n.App.Name): $why" -Key
     }
-
-    if ($installed -ge $RequiredVersion) {
-        Write-Ok "'$AppDisplayName' version $installed is already at or above required version $RequiredVersion. Base install not needed."
-        return $true
-    }
-
-    Write-Info "'$AppDisplayName' version $installed is older than required $RequiredVersion. Proceeding with upgrade."
-    return $false
+    $needs
 }
 
 # ----------------------------------------------------------------------------
@@ -622,13 +795,14 @@ function Start-BitsDownload {
 
             # Periodic console progress
             if (($now - $lastReport).TotalSeconds -ge $BitsReportIntervalSec) {
-                $lastReport = $now
-                $total = [double]$job.BytesTotal
+                $lastReport   = $now
+                $showProgress = -not $script:SuppressBitsProgress
+                $total        = [double]$job.BytesTotal
                 if ($total -gt 0 -and $total -lt [double][uint64]::MaxValue) {
-                    Write-Info ("BITS {0}: {1:N1} of {2:N1} MB ({3:N0}%)" -f $state, ($bytes / 1MB), ($total / 1MB), (100 * $bytes / $total))
+                    Write-Info ("BITS {0}: {1:N1} of {2:N1} MB ({3:N0}%)" -f $state, ($bytes / 1MB), ($total / 1MB), (100 * $bytes / $total)) -Key:$showProgress
                 }
                 else {
-                    Write-Info ("BITS {0}: {1:N1} MB downloaded" -f $state, ($bytes / 1MB))
+                    Write-Info ("BITS {0}: {1:N1} MB downloaded" -f $state, ($bytes / 1MB)) -Key:$showProgress
                 }
             }
 
@@ -663,7 +837,7 @@ function Save-FileWithFallback {
             if (Test-Path -LiteralPath $Destination) {
                 Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
             }
-            Write-Info "Falling back to Invoke-WebRequest..."
+            Write-Info "Falling back to Invoke-WebRequest..." -Key
         }
     }
     else {
@@ -689,7 +863,7 @@ function Save-InstallerFromSource {
             Remove-Item -LiteralPath $ZipPath -Force
         }
 
-        Write-Info "Downloading installer from $Label (attempt $attempt of $DownloadRetries). This can take several minutes..."
+        Write-Info "Downloading installer from $Label (attempt $attempt of $DownloadRetries). This can take several minutes..." -Key
         try {
             Save-FileWithFallback -Url $Url -Destination $ZipPath
         }
@@ -704,7 +878,7 @@ function Save-InstallerFromSource {
 
         $actualHash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash
         if ($actualHash -ieq $ExpectedSha256) {
-            Write-Ok "Download from $Label verified (SHA-256 match)."
+            Write-Ok "Download from $Label verified (SHA-256 match)." -Key
             return $true
         }
 
@@ -744,7 +918,7 @@ function Test-ExistingInstallerPackage {
     }
 
     if ($hash -ieq $ExpectedSha256) {
-        Write-Ok ("Existing zip is valid ({0:N0} bytes, SHA-256 verified). Skipping download." -f $size)
+        Write-Ok ("Existing zip is valid ({0:N0} bytes, SHA-256 verified). Skipping download." -f $size) -Key
         return $true
     }
 
@@ -779,49 +953,6 @@ function Expand-InstallerPackage {
         throw "Installer payload folder was not found after extraction: $InstallerFolder"
     }
     Write-Ok "Extraction complete."
-}
-
-# ----------------------------------------------------------------------------
-# Install plan (MSI order is critical and must not change)
-# ----------------------------------------------------------------------------
-function Get-InstallPlan {
-    $steps = @(
-        @{ Name = 'Document Converter'; MSI = "$InstallerFolder\IRDocumentConverter.64.msi" },
-        @{ Name = 'PDF Printer';        MSI = "$InstallerFolder\ImageRight.PDFPrinter.64.msi" },
-        @{ Name = 'Desktop Client';     MSI = "$InstallerFolder\IRDesktop.msi" },
-        @{ Name = 'Front End';          MSI = "$InstallerFolder\FrontEnd.msi" },
-        @{ Name = 'IR Connect';         MSI = "$InstallerFolder\IRConnect.msi" },
-        @{ Name = 'Adobe Plugin';       MSI = "$InstallerFolder\IRAdobePlugin.msi" },
-        @{ Name = 'Microsoft Addins';   MSI = "$InstallerFolder\IRMicrosoftAddIn.msi" },
-        @{ Name = 'Installer Service';  MSI = "$InstallerFolder\IRInstallerService.msi" },
-        # 1638 = another version of this product is already installed. Not an error for the launcher,
-        # which is not removed by the ImageRight uninstall step.
-        @{ Name = 'Benefit Point';      MSI = "$InstallerFolder\Sagitta.Launcher.msi"; ExtraOkCodes = @(1638) },
-        @{ Name = 'Browser Plugin';     MSI = "$InstallerFolder\IRBrowserPlugin.msi" }
-    )
-    return $steps
-}
-
-function Get-CopyPlan {
-    $steps = @(
-        @{ Name = 'IR Desktop Config';           Source = "$InstallerFolder\imageright.desktop.exe.config";    Destination = 'C:\Program Files (x86)\ImageRight\Clients\imageright.desktop.exe.config' },
-        @{ Name = 'IR Admin Config';             Source = "$InstallerFolder\imageright.emc.exe.config";        Destination = 'C:\Program Files (x86)\ImageRight\Clients\imageright.emc.exe.config' },
-        @{ Name = 'IR Connect Config';           Source = "$InstallerFolder\ImageRight.Connect.exe.config";    Destination = 'C:\Program Files (x86)\ImageRight\IRConnect\ImageRight.Connect.exe.config' },
-        @{ Name = 'IR Installer Service Config'; Source = "$InstallerFolder\IRInstallerService.exe.config";    Destination = 'C:\Program Files (x86)\ImageRight\InstallerService\IRInstallerService.exe.config' },
-        @{ Name = 'AMS360 Link';                 Source = "$InstallerFolder\AMS360Link.config";                Destination = 'C:\ProgramData\ImageRight\Integration\AMS360Link.config' }
-    )
-    return $steps
-}
-
-function Assert-PayloadComplete {
-    $missing = @()
-    foreach ($s in (Get-InstallPlan)) { if (-not (Test-Path -LiteralPath $s.MSI))    { $missing += $s.MSI } }
-    foreach ($c in (Get-CopyPlan))    { if (-not (Test-Path -LiteralPath $c.Source)) { $missing += $c.Source } }
-
-    if ($missing.Count -gt 0) {
-        throw "Installer payload is incomplete. Missing files:`n  $($missing -join "`n  ")"
-    }
-    Write-Ok "All required MSI and config files are present."
 }
 
 # ----------------------------------------------------------------------------
@@ -860,83 +991,8 @@ function Invoke-MsiStep {
 }
 
 # ----------------------------------------------------------------------------
-# Uninstall
-# ----------------------------------------------------------------------------
-function Uninstall-ImageRight {
-    Write-Info "Searching for existing ImageRight installations..."
-
-    $results = Get-ItemProperty -Path $UninstallRegistryPaths -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -like '*ImageRight*' }
-
-    if (-not $results) {
-        Write-Info "No existing ImageRight products found."
-        return
-    }
-
-    $msiProducts = $results | Where-Object { $_.PSChildName -match '^\{[0-9A-Fa-f\-]{36}\}$' } |
-        Sort-Object PSChildName -Unique
-    $nonMsi = $results | Where-Object { $_.PSChildName -notmatch '^\{[0-9A-Fa-f\-]{36}\}$' }
-
-    foreach ($item in $nonMsi) {
-        Write-Warn "Skipping non-MSI entry '$($item.DisplayName)'. It must be removed manually if required."
-    }
-
-    $i = 0
-    foreach ($item in $msiProducts) {
-        $i++
-        $productCode = $item.PSChildName
-        $label = "Uninstalling '$($item.DisplayName)' $($item.DisplayVersion) ($i of $(@($msiProducts).Count))"
-        Write-Info "$label ..."
-
-        $logFile = Join-Path $MsiLogFolder ("Uninstall_{0}.log" -f ($productCode -replace '[{}]', ''))
-        $msiArgs = @('/x', "`"$productCode`"", '/qn', '/norestart', "/l*v `"$logFile`"")
-
-        # 1605 = product not installed (stale entry) - treat as OK
-        Invoke-MsiStep -StepName "Uninstall $($item.DisplayName)" -Arguments $msiArgs -ExtraOkCodes @(1605)
-    }
-}
-
-# ----------------------------------------------------------------------------
 # Install
 # ----------------------------------------------------------------------------
-function Install-ImageRight {
-    $plan  = Get-InstallPlan
-    $total = @($plan).Count
-    $n     = 0
-
-    foreach ($step in $plan) {
-        $n++
-        Write-Info "Installing $($step.Name) ($n of $total)..."
-
-        $safeName = $step.Name -replace '[^A-Za-z0-9]', ''
-        $logFile  = Join-Path $MsiLogFolder "Install_$safeName.log"
-        $msiArgs  = @('/i', "`"$($step.MSI)`"", '/quiet', '/norestart', 'ALLUSERS=1', "/l*v `"$logFile`"")
-
-        $extra = @()
-        if ($step.ContainsKey('ExtraOkCodes')) { $extra = $step.ExtraOkCodes }
-
-        Invoke-MsiStep -StepName $step.Name -Arguments $msiArgs -ExtraOkCodes $extra
-    }
-}
-
-function Copy-ImageRightConfigs {
-    $plan  = Get-CopyPlan
-    $total = @($plan).Count
-    $n     = 0
-
-    foreach ($item in $plan) {
-        $n++
-        Write-Info "Copying $($item.Name) ($n of $total)..."
-
-        $destDir = Split-Path -Path $item.Destination -Parent
-        if (-not (Test-Path -LiteralPath $destDir)) {
-            New-Item -ItemType Directory -Path $destDir -Force | Out-Null
-        }
-        Copy-Item -LiteralPath $item.Source -Destination $item.Destination -Force
-    }
-    Write-Ok "Config files copied."
-}
-
 function Restart-ImageRightService {
     $svc = Get-Service -Name $IRServiceName -ErrorAction SilentlyContinue
     if (-not $svc) {
@@ -948,6 +1004,65 @@ function Restart-ImageRightService {
     Write-Ok "Service restarted."
 }
 
+function Restart-RunningImageRightServices {
+    # Restarts every ImageRight service that is running right now (its name or display name contains ImageRight, plus the
+    # print service $PrintServiceName). A service that isn't running is left alone. A problem restarting one is a
+    # warning only.
+    $services = @(Get-Service -ErrorAction SilentlyContinue | Where-Object {
+        $_.Status -eq 'Running' -and
+        ($_.Name -like '*ImageRight*' -or $_.DisplayName -like '*ImageRight*' -or $_.Name -eq $PrintServiceName)
+    })
+
+    if ($services.Count -eq 0) {
+        Write-Info "No ImageRight services are running, so none were restarted." -Key
+        return
+    }
+
+    $restarted = @()
+    foreach ($svc in $services) {
+        try {
+            Write-Info "Restarting service '$($svc.Name)'..."
+            Restart-Service -Name $svc.Name -Force -ErrorAction Stop
+            $restarted += $svc.Name
+        }
+        catch {
+            Write-Warn "Could not restart service '$($svc.Name)': $($_.Exception.Message)"
+        }
+    }
+
+    if ($restarted.Count -gt 0) {
+        Write-Ok "Restarted $($restarted.Count) running ImageRight service(s): $($restarted -join ', ')" -Key
+    }
+}
+
+function Update-PrintService {
+    # After the patch step: restart the print service if it is running, start it if it is not.
+    # A problem here is a warning only; it does not change the exit code.
+    $svc = Get-Service -Name $PrintServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        Write-Warn "Service '$PrintServiceName' was not found, so it was not restarted or started."
+        return
+    }
+
+    try {
+        if ($svc.Status -eq 'Running') {
+            Write-Info "Patching is done: restarting service '$PrintServiceName'..." -Key
+            Restart-Service -Name $PrintServiceName -Force -ErrorAction Stop
+        }
+        else {
+            Write-Info "Patching is done and service '$PrintServiceName' is $($svc.Status): starting it..." -Key
+            Start-Service -Name $PrintServiceName -ErrorAction Stop
+        }
+
+        $after = Get-Service -Name $PrintServiceName
+        if ($after.Status -eq 'Running') { Write-Ok "Service '$PrintServiceName' is running." -Key }
+        else                              { Write-Warn "Service '$PrintServiceName' is $($after.Status) after the action." }
+    }
+    catch {
+        Write-Warn "Could not restart or start service '$PrintServiceName': $($_.Exception.Message)"
+    }
+}
+
 # ----------------------------------------------------------------------------
 # Permissions
 # Vendor requirement (Vertafore): local Users group needs FullControl on the
@@ -956,7 +1071,7 @@ function Restart-ImageRightService {
 # ----------------------------------------------------------------------------
 function Set-IRFolderPermissions {
     # Grants BUILTIN\Users Full Control on a folder (this folder, subfolders and files). With no -Path it uses the
-    # ImageRight program folder. The install flow (option 2) and option 6 pass each folder in $IRPermissionFolders.
+    # ImageRight program folder. The install flow (option 1) and option 7 pass each folder in $IRPermissionFolders.
     param([string]$Path = $IRFolderPath)
 
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -1036,28 +1151,36 @@ function Remove-InstallerFiles {
 }
 
 # ----------------------------------------------------------------------------
-# ImageRight patching (Step 8)
+# ImageRight patching (Step 9)
 # Finds the latest .msp patches on the vendor release notes page, checks this machine first, then
 # downloads, installs, verifies, and cleans up only what is actually needed.
 # ----------------------------------------------------------------------------
+function Format-FileSize {
+    # "820 KB" below 1 MB, otherwise "12.3 MB".
+    param([double]$Bytes)
+    if ($Bytes -lt 1MB) { '{0:N0} KB' -f ($Bytes / 1KB) } else { '{0:N1} MB' -f ($Bytes / 1MB) }
+}
+
 function Write-PatchLog {
-    # Maps the patch logic's log levels onto the script's console helpers (the transcript captures it all).
+    # Maps the patch logic's log levels onto the script's output helpers. Everything is logged; on the console only
+    # warnings, errors, and lines marked -Key appear.
     param(
         [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Message,
-        [ValidateSet('INFO', 'WARN', 'ERROR', 'SUCCESS', 'SKIP')][string]$Level = 'INFO'
+        [ValidateSet('INFO', 'WARN', 'ERROR', 'SUCCESS', 'SKIP')][string]$Level = 'INFO',
+        [switch]$Key
     )
 
     if ([string]::IsNullOrEmpty($Message)) {
-        Write-Host ""
+        Add-LogLine -Level 'INFO' -Message ''
         return
     }
 
     switch ($Level) {
-        'SUCCESS' { Write-Ok $Message }
+        'SUCCESS' { Write-Ok $Message -Key:$Key }
         'WARN'    { Write-Warn $Message }
         'ERROR'   { Write-Host ("[{0}]     ERROR: {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor Red }
-        'SKIP'    { Write-Host ("[{0}]     {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message) -ForegroundColor DarkGray }
-        default   { Write-Info $Message }
+        'SKIP'    { Write-Info $Message -Key:$Key }
+        default   { Write-Info $Message -Key:$Key }
     }
 }
 
@@ -1317,7 +1440,11 @@ function Remove-PatchFile {
 
 function Invoke-ImageRightPatching {
     # Runs the full patch flow. Sets $script:PatchFailureCount (and $script:RebootRequired if needed).
-    # Produces no pipeline output.
+    # Produces no pipeline output. With -Prefixes (option 2) only the patches with those prefixes are handled,
+    # whichever list they are in; $PatchSkipOptional does not apply to such an explicit request.
+    param([string[]]$Prefixes)
+
+    $limited = $PSBoundParameters.ContainsKey('Prefixes')
     Add-Type -AssemblyName System.Web
     $script:PatchFailureCount = 0
 
@@ -1325,11 +1452,13 @@ function Invoke-ImageRightPatching {
     $workList = @()
     foreach ($key in $PatchRequiredApps.Keys) {
         if ([string]::IsNullOrWhiteSpace($key)) { continue }
+        if ($limited -and ($key -notin $Prefixes)) { continue }
         $workList += [pscustomobject]@{ Prefix = $key; Category = 'Required'; BaseApp = $PatchRequiredApps[$key] }
     }
-    if (-not $PatchSkipOptional) {
+    if ((-not $PatchSkipOptional) -or $limited) {
         foreach ($key in $PatchOptionalApps.Keys) {
             if ([string]::IsNullOrWhiteSpace($key)) { continue }
+            if ($limited -and ($key -notin $Prefixes)) { continue }
             $workList += [pscustomobject]@{ Prefix = $key; Category = 'Optional'; BaseApp = $PatchOptionalApps[$key] }
         }
     }
@@ -1362,11 +1491,11 @@ function Invoke-ImageRightPatching {
     }
 
     if (@($detectedItems).Count -eq 0) {
-        Write-PatchLog 'No ImageRight applications were detected on this machine - patching skipped (nothing was downloaded).'
+        Write-PatchLog 'No ImageRight applications were detected on this machine - patching skipped (nothing was downloaded).' -Key
         return
     }
 
-    Write-PatchLog "  $(@($detectedItems).Count) of $(@($workList).Count) application(s) detected."
+    Write-PatchLog "$(@($detectedItems).Count) of $(@($workList).Count) ImageRight application(s) detected - checking for patches..." -Key
     $workList = $detectedItems
 
     # Only now that there is something to patch: snapshot the patches Windows already has registered
@@ -1496,7 +1625,7 @@ function Invoke-ImageRightPatching {
     Write-PatchLog '=== Downloading patches ==='
 
     if (-not $toDownload) {
-        Write-PatchLog 'Nothing to download - this machine is up to date.' -Level SUCCESS
+        Write-PatchLog 'Nothing to download - this machine is up to date.' -Level SUCCESS -Key
     }
     else {
         if (-not (Test-Path -LiteralPath $PatchDestination)) {
@@ -1513,17 +1642,24 @@ function Invoke-ImageRightPatching {
 
             Write-PatchLog "$fileName : downloading $($r.Url)"
             try {
+                # Patches are small, so BITS progress lines would just flash by (or read 0.0 MB). The console shows the
+                # patch name and its size once the download is done; the BITS progress still goes to the log.
+                $script:SuppressBitsProgress = $true
                 Save-FileWithFallback -Url $r.Url -Destination $r.Path
 
                 if (-not (Test-Path -LiteralPath $r.Path) -or (Get-Item -LiteralPath $r.Path).Length -le 0) {
                     throw "Downloaded file is missing or empty."
                 }
                 Write-PatchLog "  Saved to $($r.Path)" -Level SUCCESS
+                Write-PatchLog ("Downloaded {0} ({1})" -f $fileName, (Format-FileSize (Get-Item -LiteralPath $r.Path).Length)) -Key
                 $r.Download = 'Downloaded'
             }
             catch {
                 Write-PatchLog "  Download failed for $fileName : $($_.Exception.Message)" -Level ERROR
                 $r.Download = 'Failed'
+            }
+            finally {
+                $script:SuppressBitsProgress = $false
             }
         }
     }
@@ -1538,6 +1674,7 @@ function Invoke-ImageRightPatching {
     else {
         # Final check by patch code, then install (required first, then optional)
         Write-PatchLog ''
+        Write-PatchLog "Installing $($toInstall.Count) patch(es)..." -Key
         Write-PatchLog '=== Installing patches ==='
 
         foreach ($r in $toInstall) {
@@ -1622,7 +1759,7 @@ function Invoke-ImageRightPatching {
     Write-PatchLog ''
     Write-PatchLog '=== Patch summary ==='
     $summaryText = $results | Format-Table Category, Prefix, Latest, Check, Download, Install, Verified, Cleanup -AutoSize | Out-String -Width 250
-    Write-Host $summaryText
+    Invoke-Muted { Write-Host $summaryText }
 
     if (@($missingRequiredApps).Count -gt 0) {
         Write-PatchLog "Required base app(s) missing on this machine: $($missingRequiredApps -join ', ')" -Level WARN
@@ -1640,10 +1777,17 @@ function Invoke-ImageRightPatching {
     if ($failed.Count -eq 0) {
         Write-PatchLog 'Patching completed successfully.' -Level SUCCESS
     }
+
+    # One-line result for the console (the full table above is in the log)
+    $patchedCount = @($results | Where-Object { $_.Install -like 'Installed*' }).Count
+    $currentCount = @($results | Where-Object { $_.Install -eq 'Already installed' }).Count
+    $patchLine    = "Patching: $patchedCount installed, $currentCount already installed, $($failed.Count) failed."
+    if ($failed.Count -gt 0) { Write-PatchLog "$patchLine Details are in the log: $LogPath" -Level WARN }
+    else                     { Write-PatchLog $patchLine -Key }
 }
 
 # ----------------------------------------------------------------------------
-# Force uninstall (option 3)
+# Force uninstall (option 4)
 # Uninstalls ImageRight and the Sagitta Launcher, then deletes their folders. Continues past individual
 # failures so the folders are still removed; failures are counted and reported at the end.
 # ----------------------------------------------------------------------------
@@ -1695,7 +1839,7 @@ function Invoke-ForceUninstall {
             continue
         }
 
-        Write-Info "Uninstalling '$($item.DisplayName)' $($item.DisplayVersion) ($n of $total)..."
+        Write-Info "Uninstalling '$($item.DisplayName)' $($item.DisplayVersion) ($n of $total)..." -Key
 
         $logFile = Join-Path $MsiLogFolder ("ForceUninstall_{0}.log" -f ($productCode -replace '[{}]', ''))
         $msiArgs = @('/x', "`"$productCode`"", '/qn', '/norestart', "/l*v `"$logFile`"")
@@ -1725,7 +1869,7 @@ function Remove-ImageRightFolders {
             continue
         }
 
-        Write-Info "Deleting $folder ..."
+        Write-Info "Deleting $folder ..." -Key
         for ($attempt = 1; $attempt -le $ForceRemoveRetries; $attempt++) {
             try {
                 Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop
@@ -1750,30 +1894,26 @@ function Remove-ImageRightFolders {
 }
 
 # ----------------------------------------------------------------------------
-# ImageRight configuration check / update (options 4 and 5)
+# ImageRight configuration check / update (options 5 and 6)
 # ----------------------------------------------------------------------------
-function Test-ImageRightConfigs {
-    # Reports presence and database for each config. Returns the failure count (0 = pass).
-    Write-Host ""
-    Write-Host "ImageRight config check on $env:COMPUTERNAME" -ForegroundColor Cyan
-    Write-Host ("-" * 70)
-
-    # Companion apps are looked up in Add/Remove Programs once, up front
+function Get-ConfigCheckResults {
+    # Looks at every config in $IRConfigFiles (prints nothing). One object per config; Database is its status: a
+    # database name (THGx / Riverlands / THG3), Multiple, None (no known database), Unreadable, TextFound /
+    # TextMissing (configs checked for text instead of a database), Missing (required file missing), ConfigMissing
+    # (the app is installed but its config is missing), or NotInstalled (companion app not installed).
     $InstalledApps = @(Get-InstalledApplication)
 
-    $Results = foreach ($Config in $IRConfigFiles) {
-        $File     = $Config.Path
-        $Exists   = Test-Path -LiteralPath $File -PathType Leaf
-        $Found    = @()
-        $Note     = ""
-        $ReadOK   = $false
+    foreach ($Config in $IRConfigFiles) {
+        $File   = $Config.Path
+        $Exists = Test-Path -LiteralPath $File -PathType Leaf
+        $Found  = @()
+        $Note   = ''
+        $ReadOK = $false
 
-        # Is the companion app itself installed? (only entries that have an AppName)
-        $AppEntry    = $null
+        # Is the app itself installed? (only entries that have an AppName)
         $AppDetected = $false
         if ($Config.AppName) {
-            $AppEntry    = Test-AppInstalled -DisplayName $Config.AppName -InstalledApps $InstalledApps
-            $AppDetected = [bool]$AppEntry
+            $AppDetected = [bool](Test-AppInstalled -DisplayName $Config.AppName -InstalledApps $InstalledApps)
         }
 
         $TextFound = $false
@@ -1797,72 +1937,79 @@ function Test-ImageRightConfigs {
             }
         }
 
-        Write-Host ""
-        Write-Host $Config.Name
-
-        if ($Config.AppName) {
-            if ($AppDetected) { Write-Host "   App Installed    : YES" -ForegroundColor Green }
-            else              { Write-Host "   App Installed    : NO"  -ForegroundColor DarkGray }
-        }
-
         if (-not $Exists) {
-            if ($Config.Required) {
-                Write-Host "   Config Present   : NO (required file missing)" -ForegroundColor Red
-                $Status = "Missing"
-            }
-            elseif ($AppDetected) {
-                Write-Host "   Config Present   : NO (the app is installed but its config file is missing)" -ForegroundColor Yellow
-                $Status = "ConfigMissing"
-            }
-            else {
-                Write-Host "   Config Present   : NO (companion app not installed)" -ForegroundColor DarkGray
-                $Status = "NotInstalled"
-            }
-            if ($Config.RequiredText) { Write-Host "   AMS360 Pointer   : N/A" -ForegroundColor DarkGray }
-            else                      { Write-Host "   Database Found   : N/A" -ForegroundColor DarkGray }
+            if ($Config.Required)  { $Status = 'Missing' }
+            elseif ($AppDetected)  { $Status = 'ConfigMissing' }
+            else                   { $Status = 'NotInstalled' }
         }
-        else {
-            Write-Host "   Config Present   : YES" -ForegroundColor Green
-            if (-not $ReadOK) {
-                if ($Config.RequiredText) { Write-Host "   AMS360 Pointer   : ERROR - $Note" -ForegroundColor Yellow }
-                else                      { Write-Host "   Database Found   : ERROR - $Note" -ForegroundColor Yellow }
-                $Status = "Unreadable"
-            }
-            elseif ($Config.RequiredText) {
-                if ($TextFound) {
-                    Write-Host "   AMS360 Pointer   : FOUND" -ForegroundColor Green
-                    $Status = "TextFound"
-                }
-                else {
-                    Write-Host "   AMS360 Pointer   : NOT FOUND ($($Config.RequiredText))" -ForegroundColor Red
-                    $Status = "TextMissing"
-                }
-            }
-            elseif ($Found.Count -eq 1) {
-                Write-Host "   Database Found   : $($Found[0])" -ForegroundColor Green
-                $Status = $Found[0]
-            }
-            elseif ($Found.Count -gt 1) {
-                Write-Host "   Database Found   : MULTI-DATABASE ($($Found -join ', '))" -ForegroundColor Yellow
-                Write-Host "   Note             : Special instance - user can toggle between databases" -ForegroundColor Yellow
-                $Status = "Multiple"
-            }
-            else {
-                Write-Host "   Database Found   : NONE (no known database string)" -ForegroundColor Red
-                $Status = "None"
-            }
-        }
+        elseif (-not $ReadOK)          { $Status = 'Unreadable' }
+        elseif ($Config.RequiredText)  { $Status = if ($TextFound) { 'TextFound' } else { 'TextMissing' } }
+        elseif ($Found.Count -eq 1)    { $Status = $Found[0] }
+        elseif ($Found.Count -gt 1)    { $Status = 'Multiple' }
+        else                           { $Status = 'None' }
 
         [PSCustomObject]@{
-            Name     = $Config.Name
-            File     = $File
-            Required = $Config.Required
-            Present  = $Exists
-            AppName  = $Config.AppName
+            Name         = $Config.Name
+            File         = $File
+            Required     = $Config.Required
+            Present      = $Exists
+            AppName      = $Config.AppName
             AppInstalled = $AppDetected
-            Database = $Status
-            Matches  = $Found
-            Note     = $Note
+            Database     = $Status
+            Matches      = $Found
+            Note         = $Note
+            RequiredText = $Config.RequiredText
+        }
+    }
+}
+
+function Get-ConfigIssueCount {
+    # How many configs fail the check: everything except a known database, a multi-database file, a config whose
+    # companion app isn't installed, an installed app with no config, and a found required text.
+    param([object[]]$Results)
+
+    $PassStatuses = @($ConfigDatabases.Values) + 'Multiple' + 'NotInstalled' + 'ConfigMissing' + 'TextFound'
+    @($Results | Where-Object { $PassStatuses -notcontains $_.Database }).Count
+}
+
+function Test-ImageRightConfigs {
+    # Detailed per-file report (the install and config update options write it to the log). Returns the failure
+    # count (0 = pass).
+    Write-Host ""
+    Write-Host "ImageRight config check on $env:COMPUTERNAME" -ForegroundColor Cyan
+    Write-Host ("-" * 70)
+
+    $Results = @(Get-ConfigCheckResults)
+
+    foreach ($r in $Results) {
+        Write-Host ""
+        Write-Host $r.Name
+
+        if ($r.AppName) {
+            if ($r.AppInstalled) { Write-Host "   App Installed    : YES" -ForegroundColor Green }
+            else                 { Write-Host "   App Installed    : NO"  -ForegroundColor DarkGray }
+        }
+
+        $label = if ($r.RequiredText) { 'AMS360 Pointer  ' } else { 'Database Found  ' }
+
+        switch ($r.Database) {
+            'Missing'       { Write-Host "   Config Present   : NO (required file missing)" -ForegroundColor Red }
+            'ConfigMissing' { Write-Host "   Config Present   : NO (the app is installed but its config file is missing)" -ForegroundColor Yellow }
+            'NotInstalled'  { Write-Host "   Config Present   : NO (companion app not installed)" -ForegroundColor DarkGray }
+            default         { Write-Host "   Config Present   : YES" -ForegroundColor Green }
+        }
+
+        switch ($r.Database) {
+            { $_ -in 'Missing', 'ConfigMissing', 'NotInstalled' } { Write-Host "   $label : N/A" -ForegroundColor DarkGray }
+            'Unreadable'  { Write-Host "   $label : ERROR - $($r.Note)" -ForegroundColor Yellow }
+            'TextFound'   { Write-Host "   AMS360 Pointer   : FOUND" -ForegroundColor Green }
+            'TextMissing' { Write-Host "   AMS360 Pointer   : NOT FOUND ($($r.RequiredText))" -ForegroundColor Red }
+            'Multiple' {
+                Write-Host "   Database Found   : MULTI-DATABASE ($($r.Matches -join ', '))" -ForegroundColor Yellow
+                Write-Host "   Note             : Special instance - user can toggle between databases" -ForegroundColor Yellow
+            }
+            'None'        { Write-Host "   Database Found   : NONE (no known database string)" -ForegroundColor Red }
+            default       { Write-Host "   Database Found   : $($r.Database)" -ForegroundColor Green }
         }
     }
 
@@ -1916,8 +2063,7 @@ function Test-ImageRightConfigs {
     }
 
     # Pass = no required files missing, and every present file maps to at least one known database
-    $PassStatuses = @($ConfigDatabases.Values) + "Multiple" + "NotInstalled" + "ConfigMissing" + "TextFound"
-    $Failures = @($Results | Where-Object { $PassStatuses -notcontains $_.Database }).Count
+    $Failures = Get-ConfigIssueCount -Results $Results
 
     Write-Host ""
     if ($Failures -eq 0) {
@@ -1931,9 +2077,144 @@ function Test-ImageRightConfigs {
     return $Failures
 }
 
+
+function Format-VersionLine {
+    # "26.1" -> "26.1.*": the version line an app is expected to be on.
+    param([Parameter(Mandatory = $true)][version]$Version)
+    '{0}.{1}.*' -f $Version.Major, $Version.Minor
+}
+
+function Get-AppVersionState {
+    # Compares an installed version with the version it should be at: 'Current', 'Outdated', or 'Unknown' (the
+    # installed version can't be read).
+    param([string]$InstalledVersion, [Parameter(Mandatory = $true)][version]$Required)
+
+    $v = $null
+    try { $v = [version]$InstalledVersion } catch { return 'Unknown' }
+    if ($v -lt $Required) { 'Outdated' } else { 'Current' }
+}
+
+function Get-CoreAppStatus {
+    # One object per core app ($CoreApps): the app, its Add/Remove Programs entry (or $null), and State: Missing,
+    # Outdated (below its MinVersion), Unknown (version can't be read), or Current.
+    param([object[]]$InstalledApps = (Get-InstalledApplication))
+
+    foreach ($core in $CoreApps) {
+        $lookup = if ($core.AppName) { $core.AppName } else { $core.Name }
+        $entry  = Test-AppInstalled -DisplayName $lookup -InstalledApps $InstalledApps
+        $state  = if ($entry) { Get-AppVersionState -InstalledVersion $entry.DisplayVersion -Required $core.MinVersion } else { 'Missing' }
+        [pscustomobject]@{ App = $core; Entry = $entry; State = $state }
+    }
+}
+
+function Invoke-ImageRightHealthCheck {
+    # Option 5: a short, read-only health report. Always looks for the core apps ($CoreApps): present ones are green,
+    # one below its version line (26.1.* for the suite apps, 9.0.* for the Document Converter, 1.5.* for the Sagitta
+    # Launcher) is yellow, a missing one is red. Other ImageRight products are listed with their versions, then one
+    # line per config. A missing core app counts as an issue; an app that needs an update is called out in the result
+    # but does not fail the check. Returns the issue count (0 = pass).
+    Write-Host ""
+    Write-Host "ImageRight health check on $env:COMPUTERNAME" -ForegroundColor Cyan
+    Write-Host ("-" * 70)
+
+    $installedApps = @(Get-InstalledApplication)
+    $outdated      = @()
+
+    Write-Host "Core apps" -ForegroundColor Cyan
+    $coreMissing = 0
+    $coreFound   = @()
+    foreach ($c in @(Get-CoreAppStatus -InstalledApps $installedApps)) {
+        if ($c.State -eq 'Missing') {
+            $coreMissing++
+            Write-Host ("  {0,-46} NOT INSTALLED" -f $c.App.Name) -ForegroundColor Red
+            continue
+        }
+
+        $coreFound += $c.Entry.DisplayName
+        switch ($c.State) {
+            'Outdated' { $color = 'Yellow'; $note = "  needs update (expected $(Format-VersionLine $c.App.MinVersion) or later)"; $outdated += $c.Entry.DisplayName }
+            'Unknown'  { $color = 'Yellow'; $note = '  (version not readable)' }
+            default    { $color = 'Green';  $note = '' }
+        }
+        Write-Host ("  {0,-46} {1}{2}" -f $c.Entry.DisplayName, $c.Entry.DisplayVersion, $note) -ForegroundColor $color
+    }
+
+    $others = @($installedApps |
+        Where-Object { $_.DisplayName -like '*ImageRight*' -or $_.DisplayName -like $SagittaDisplayNamePattern } |
+        Where-Object { $coreFound -notcontains $_.DisplayName } |
+        Sort-Object DisplayName, DisplayVersion -Unique)
+
+    if ($others.Count -gt 0) {
+        Write-Host ""
+        Write-Host "Other ImageRight products ($($others.Count))" -ForegroundColor Cyan
+        foreach ($p in $others) {
+            # An optional app (Scanner, EMC, Workflow Studio) is held to its version line; anything else is just listed
+            $optional = $OptionalApps | Where-Object { $p.DisplayName -like $_.AppName } | Select-Object -First 1
+            $color = 'Green'
+            $note  = ''
+            if ($optional) {
+                switch (Get-AppVersionState -InstalledVersion $p.DisplayVersion -Required $optional.MinVersion) {
+                    'Outdated' { $color = 'Yellow'; $note = "  needs update (expected $(Format-VersionLine $optional.MinVersion) or later)"; $outdated += $p.DisplayName }
+                    'Unknown'  { $color = 'Yellow'; $note = '  (version not readable)' }
+                }
+            }
+            Write-Host ("  {0,-46} {1}{2}" -f $p.DisplayName, $p.DisplayVersion, $note) -ForegroundColor $color
+        }
+    }
+
+    $results = @(Get-ConfigCheckResults)
+    Write-Host ""
+    Write-Host "Config files" -ForegroundColor Cyan
+
+    $notExpected = @()
+    foreach ($r in $results) {
+        if ($r.Database -eq 'NotInstalled') { $notExpected += ($r.Name -replace '^ImageRight ', ''); continue }
+
+        switch ($r.Database) {
+            'Missing'       { $text = 'MISSING (required)';                  $color = 'Red' }
+            'ConfigMissing' { $text = 'missing (the app is installed)';      $color = 'Yellow' }
+            'Unreadable'    { $text = 'UNREADABLE';                          $color = 'Red' }
+            'TextFound'     { $text = 'AMS360 pointer OK';                   $color = 'Green' }
+            'TextMissing'   { $text = 'AMS360 pointer NOT FOUND';            $color = 'Red' }
+            'Multiple'      { $text = "MULTI-DATABASE ($($r.Matches -join ', '))"; $color = 'Yellow' }
+            'None'          { $text = 'NO known database';                   $color = 'Red' }
+            default         { $text = $r.Database;                           $color = 'Green' }
+        }
+        Write-Host ("  {0,-38} {1}" -f $r.Name, $text) -ForegroundColor $color
+    }
+    if ($notExpected.Count -gt 0) {
+        Write-Host ("  Not installed, so no config expected: {0}" -f ($notExpected -join ', ')) -ForegroundColor DarkGray
+    }
+
+    $issues = (Get-ConfigIssueCount -Results $results) + $coreMissing
+    Write-Host ""
+    if ($issues -gt 0) {
+        Write-Host "RESULT: FAIL ($issues issue(s))" -ForegroundColor Red
+        if ($outdated.Count -gt 0) {
+            Write-Host "        $($outdated.Count) app(s) also need to be updated" -ForegroundColor Yellow
+        }
+    }
+    elseif ($outdated.Count -gt 0) {
+        Write-Host "RESULT: PASS - $($outdated.Count) app(s) need to be updated" -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "RESULT: PASS" -ForegroundColor Green
+    }
+    if ($outdated.Count -gt 0) {
+        Write-Host "        To update: $($outdated -join ', ')  (run option 1)" -ForegroundColor Yellow
+    }
+    Write-Host ""
+
+    return $issues
+}
+
 function Get-ConfigPackage {
-    # Downloads (BITS first, Invoke-WebRequest fallback) and extracts the config package.
-    # Throws if it cannot be downloaded or extracted.
+    # Downloads (BITS first, Invoke-WebRequest fallback), verifies its SHA-256 hash, and extracts the config
+    # package. Throws if it cannot be downloaded, fails verification, or cannot be extracted.
+    if ($ConfigExpectedSha256 -notmatch '^[0-9A-Fa-f]{64}$') {
+        throw "ConfigExpectedSha256 is missing or is not a valid 64-character SHA-256 value. Refusing to download an unverifiable package."
+    }
+
     Write-Info "Config package: $ConfigPackageUrl"
 
     # Clear any previous download/extraction so stale files are never used
@@ -1943,14 +2224,28 @@ function Get-ConfigPackage {
         }
     }
 
-    $downloaded = $false
+    $downloaded   = $false
+    $hashMismatch = $null
     for ($attempt = 1; $attempt -le $DownloadRetries; $attempt++) {
-        Write-Info "Downloading config package (attempt $attempt of $DownloadRetries)..."
+        Write-Info "Downloading config package (attempt $attempt of $DownloadRetries)..." -Key
         try {
+            # The package is small, so BITS progress lines would just flash by (or read 0.0 MB). The console shows the
+            # package name and its size once the download is done; the BITS progress still goes to the log.
+            $script:SuppressBitsProgress = $true
             Save-FileWithFallback -Url $ConfigPackageUrl -Destination $ConfigZipPath
 
             if ((Test-Path -LiteralPath $ConfigZipPath) -and (Get-Item -LiteralPath $ConfigZipPath).Length -gt 0) {
-                $downloaded = $true
+                Write-Info ("Downloaded {0} ({1})" -f $ConfigPackageUrl.Split('/')[-1], (Format-FileSize (Get-Item -LiteralPath $ConfigZipPath).Length)) -Key
+                Write-Info "Verifying SHA-256 hash..."
+                $actualHash = (Get-FileHash -LiteralPath $ConfigZipPath -Algorithm SHA256).Hash
+                if ($actualHash -ieq $ConfigExpectedSha256) {
+                    Write-Ok "Config package verified (SHA-256 match)." -Key
+                    $downloaded = $true
+                }
+                else {
+                    # A hash mismatch is not retried: stop and fail
+                    $hashMismatch = $actualHash
+                }
                 break
             }
             Write-Warn "The downloaded file is missing or empty."
@@ -1958,11 +2253,19 @@ function Get-ConfigPackage {
         catch {
             Write-Warn "Download attempt $attempt failed: $($_.Exception.Message)"
         }
+        finally {
+            $script:SuppressBitsProgress = $false
+        }
 
         if (Test-Path -LiteralPath $ConfigZipPath) {
             Remove-Item -LiteralPath $ConfigZipPath -Force -ErrorAction SilentlyContinue
         }
         if ($attempt -lt $DownloadRetries) { Start-Sleep -Seconds 5 }
+    }
+
+    if ($hashMismatch) {
+        Remove-Item -LiteralPath $ConfigZipPath -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for the config package. Expected $ConfigExpectedSha256 but got $hashMismatch. The download was discarded."
     }
 
     if (-not $downloaded) {
@@ -1974,6 +2277,7 @@ function Get-ConfigPackage {
     Write-Info "Extracting to $ConfigExtractPath ..."
     Expand-Archive -LiteralPath $ConfigZipPath -DestinationPath $ConfigExtractPath -Force -ErrorAction Stop
     Write-Ok "Extraction complete."
+    $script:ConfigPackageReady = $true
 }
 
 function Remove-ConfigPackage {
@@ -1995,15 +2299,198 @@ function Remove-ConfigPackage {
     }
 }
 
-function Update-ImageRightConfigs {
-    # Backs up and replaces each present config from the source folder. Returns the error count.
+function Write-ConfigUpdateSummary {
+    # One-line console result for a (muted) Update-ImageRightConfigs run; the per-file detail is in the log.
+    param([string]$Label, [int]$Errors)
+
+    $line = "$Label configs: $($script:CfgReplaced) replaced, $($script:CfgCopied) copied, $($script:CfgSkipped) skipped, $Errors error(s)."
+    if ($Errors -gt 0) { Write-Warn "$line Details are in the log: $LogPath" }
+    else               { Write-Ok $line -Key }
+
+    if ($script:CfgBackupFolder) { Write-Info "Originals backed up to: $($script:CfgBackupFolder)" -Key }
+}
+
+function Write-ConfigCheckSummary {
+    # One-line console result for a (muted) Test-ImageRightConfigs run; the full report is in the log.
+    param([int]$Issues)
+
+    if ($Issues -gt 0) { Write-Warn "Config check: FAIL ($Issues issue(s)). Details are in the log: $LogPath" }
+    else               { Write-Ok "Config check: PASS" -Key }
+}
+
+function Get-InstalledConfigProfile {
+    # Looks at the ImageRight config files already on this machine and works out which config set they belong to.
+    # Profile = 'THGx' or 'RIV' (every config with a database points to the same one), 'None' (no config with a
+    # known database), or 'Mixed' (a multi-database file, a database with no config set such as THG3, an unreadable
+    # file, or configs that point to different databases).
+    $profiles = @()
+    $unmapped = @()
+
+    foreach ($c in $IRConfigFiles) {
+        if ($c.RequiredText) { continue }                                          # this file has no database in it
+        if (-not (Test-Path -LiteralPath $c.Path -PathType Leaf)) { continue }
+
+        $dbs = @()
+        try {
+            foreach ($key in $ConfigDatabases.Keys) {
+                if (Select-String -LiteralPath $c.Path -Pattern $key -SimpleMatch -Quiet -ErrorAction Stop) {
+                    $dbs += $ConfigDatabases[$key]
+                }
+            }
+        }
+        catch {
+            $unmapped += "$($c.Name): could not be read"
+            continue
+        }
+
+        if ($dbs.Count -eq 0) { continue }
+        if ($dbs.Count -gt 1) {
+            $unmapped += "$($c.Name): multi-database ($($dbs -join ', '))"
+        }
+        elseif ($ConfigDatabaseProfiles.ContainsKey($dbs[0])) {
+            $profiles += $ConfigDatabaseProfiles[$dbs[0]]
+        }
+        else {
+            $unmapped += "$($c.Name): $($dbs[0])"
+        }
+    }
+
+    $distinct = @($profiles | Sort-Object -Unique)
+    if ($unmapped.Count -gt 0) { return [pscustomobject]@{ Profile = 'Mixed'; Detail = ($unmapped -join '; ') } }
+    if ($distinct.Count -eq 0) { return [pscustomobject]@{ Profile = 'None';  Detail = 'no config with a known database was found' } }
+    if ($distinct.Count -gt 1) { return [pscustomobject]@{ Profile = 'Mixed'; Detail = 'the configs point to different databases' } }
+    [pscustomobject]@{ Profile = $distinct[0]; Detail = "$($profiles.Count) config file(s)" }
+}
+
+function Save-ConfigSnapshot {
+    # Copies every config file that exists (from $IRConfigFiles) into a new folder under $ConfigBackupRoot and
+    # returns that folder. Used before an upgrade removes the existing install, to keep configs as they are.
+    $folder = Join-Path $ConfigBackupRoot ("upgrade-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Path $folder -Force | Out-Null
+
+    $count = 0
+    foreach ($c in $IRConfigFiles) {
+        if (Test-Path -LiteralPath $c.Path -PathType Leaf) {
+            Copy-Item -LiteralPath $c.Path -Destination (Join-Path $folder (Split-Path -Path $c.Path -Leaf)) -Force -ErrorAction Stop
+            $count++
+        }
+    }
+    Write-Info "Saved $count existing config file(s) to $folder"
+    $folder
+}
+
+function Restore-ConfigSnapshot {
+    # Puts saved config files back where they were (creating folders as needed). With -OnlyNames, only those
+    # $IRConfigFiles entries. Returns the error count.
     param(
-        [string]$SourceFolder,
-        [string]$Label
+        [Parameter(Mandatory = $true)][string]$Folder,
+        [string[]]$OnlyNames
     )
 
-    $BackupFolder = Join-Path $ConfigBackupRoot (Get-Date -Format "yyyyMMdd-HHmmss")
-    New-Item -ItemType Directory -Path $BackupFolder -Force | Out-Null
+    $errors = 0
+    Write-Host ""
+    Write-Host "Restoring saved config files from $Folder" -ForegroundColor Cyan
+    foreach ($c in $IRConfigFiles) {
+        if ($OnlyNames -and ($c.Name -notin $OnlyNames)) { continue }
+
+        $saved = Join-Path $Folder (Split-Path -Path $c.Path -Leaf)
+        if (-not (Test-Path -LiteralPath $saved -PathType Leaf)) { continue }
+
+        try {
+            $dir = Split-Path -Path $c.Path -Parent
+            if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+                New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+            }
+            Copy-Item -LiteralPath $saved -Destination $c.Path -Force -ErrorAction Stop
+            Write-Host "   $($c.Name): restored" -ForegroundColor Green
+        }
+        catch {
+            Write-Host "   $($c.Name): FAILED - $($_.Exception.Message)" -ForegroundColor Red
+            $errors++
+        }
+    }
+    return $errors
+}
+
+function Resolve-ConfigProfile {
+    # Chooses the config set to install. -Riv (an explicit choice) wins. Otherwise the configs already on this
+    # machine decide, so an upgrade keeps THGx machines on THGx and RIV machines on RIV; with nothing to go by it is
+    # THGx. When the existing configs map to no single set: with -AllowPreserve they are saved and will be restored
+    # after the install instead of being replaced; without it a warning is shown and THGx is used.
+    # Returns Profile / Preserve / Snapshot.
+    param([switch]$Riv, [switch]$AllowPreserve)
+
+    $result = [pscustomobject]@{ Profile = 'THGx'; Preserve = $false; Snapshot = $null }
+
+    if ($Riv) {
+        $result.Profile = 'RIV'
+        Write-Info "Config set: RIV (-riv was specified)." -Key
+        return $result
+    }
+
+    $found = Get-InstalledConfigProfile
+    switch ($found.Profile) {
+        'THGx' { Write-Info "Config set: THGx (the existing configs point to THGx)." -Key }
+        'RIV'  {
+            $result.Profile = 'RIV'
+            Write-Info "Config set: RIV (the existing configs point to Riverlands)." -Key
+        }
+        'None' { Write-Info "Config set: THGx (there are no existing configs to go by)." -Key }
+        default {
+            if ($AllowPreserve) {
+                $result.Preserve = $true
+                $result.Snapshot = Save-ConfigSnapshot
+                Write-Warn "The existing configs match no single THGx or RIV set ($($found.Detail)). They were saved to $($result.Snapshot) and will be put back after the install instead of being replaced."
+            }
+            else {
+                Write-Warn "The existing configs match no single THGx or RIV set ($($found.Detail)). The THGx configs will be used; use -riv for RIV."
+            }
+        }
+    }
+    $result
+}
+
+function Get-ConfigSourceFolder {
+    # Finds the THGx / RIV folder anywhere in the extracted config package (handles a wrapping top-level folder).
+    param([Parameter(Mandatory = $true)][string]$ConfigName)
+
+    $folderName = $ConfigPackageFolders[$ConfigName]
+    $folder = Get-ChildItem -LiteralPath $ConfigExtractPath -Directory -Recurse |
+        Where-Object { $_.Name -eq $folderName } |
+        Select-Object -First 1
+
+    if (-not $folder) {
+        throw "Folder '$folderName' was not found in the config package."
+    }
+    $folder.FullName
+}
+
+function Update-ImageRightConfigs {
+    # Backs up and replaces each present config from the source folder. Returns the error count.
+    # With -CreateMissingFolders (the install flow), a required config whose folder doesn't exist yet gets the
+    # folder created instead of failing as "application not installed".
+    # With -NoBackup (the install flow), existing configs are simply overwritten: the defaults the MSIs just
+    # installed hold nothing worth keeping.
+    # With -OnlyNames (the optional app installs), only the config entries with those Names are processed, and a
+    # missing config is copied in even if it is an optional (companion) one, because the app was just installed.
+    param(
+        [string]$SourceFolder,
+        [string]$Label,
+        [switch]$CreateMissingFolders,
+        [switch]$NoBackup,
+        [string[]]$OnlyNames
+    )
+
+    $script:CfgReplaced = 0
+    $script:CfgCopied   = 0
+    $script:CfgSkipped  = 0
+    $script:CfgBackupFolder = $null
+
+    if (-not $NoBackup) {
+        $BackupFolder = Join-Path $ConfigBackupRoot (Get-Date -Format "yyyyMMdd-HHmmss")
+        New-Item -ItemType Directory -Path $BackupFolder -Force | Out-Null
+        $script:CfgBackupFolder = $BackupFolder
+    }
 
     Write-Host ""
     Write-Host "Replacing config files with $Label versions" -ForegroundColor Cyan
@@ -2011,6 +2498,8 @@ function Update-ImageRightConfigs {
 
     $Errors = 0
     foreach ($Config in $IRConfigFiles) {
+        if ($OnlyNames -and ($Config.Name -notin $OnlyNames)) { continue }
+
         $FileName = Split-Path -Path $Config.Path -Leaf
         $Source   = Join-Path $SourceFolder $FileName
 
@@ -2020,16 +2509,29 @@ function Update-ImageRightConfigs {
         $Present = Test-Path -LiteralPath $Config.Path -PathType Leaf
 
         # Optional config not present = companion app not installed; leave it alone
-        if (-not $Present -and -not $Config.Required) {
+        if (-not $Present -and -not $Config.Required -and -not $OnlyNames) {
             Write-Host "   Action           : SKIPPED (companion app not installed)" -ForegroundColor DarkGray
+            $script:CfgSkipped++
             continue
         }
         # Required config missing AND its folder missing = application not installed
         $TargetFolder = Split-Path -Path $Config.Path -Parent
         if (-not $Present -and -not (Test-Path -LiteralPath $TargetFolder -PathType Container)) {
-            Write-Host "   Action           : FAILED (application not installed - folder missing: $TargetFolder)" -ForegroundColor Red
-            $Errors++
-            continue
+            if ($CreateMissingFolders) {
+                try {
+                    New-Item -ItemType Directory -Path $TargetFolder -Force -ErrorAction Stop | Out-Null
+                }
+                catch {
+                    Write-Host "   Action           : FAILED - could not create $TargetFolder - $($_.Exception.Message)" -ForegroundColor Red
+                    $Errors++
+                    continue
+                }
+            }
+            else {
+                Write-Host "   Action           : FAILED (application not installed - folder missing: $TargetFolder)" -ForegroundColor Red
+                $Errors++
+                continue
+            }
         }
         if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) {
             Write-Host "   Action           : FAILED ($FileName not found in $Label package folder)" -ForegroundColor Red
@@ -2039,14 +2541,18 @@ function Update-ImageRightConfigs {
 
         try {
             if ($Present) {
-                Copy-Item -LiteralPath $Config.Path -Destination (Join-Path $BackupFolder $FileName) -Force -ErrorAction Stop
+                if (-not $NoBackup) {
+                    Copy-Item -LiteralPath $Config.Path -Destination (Join-Path $BackupFolder $FileName) -Force -ErrorAction Stop
+                }
                 Copy-Item -LiteralPath $Source -Destination $Config.Path -Force -ErrorAction Stop
                 Write-Host "   Action           : REPLACED with $Label config" -ForegroundColor Green
+                $script:CfgReplaced++
             }
             else {
                 # Required config missing but application folder exists: copy it in
                 Copy-Item -LiteralPath $Source -Destination $Config.Path -Force -ErrorAction Stop
-                Write-Host "   Action           : COPIED $Label config (required config was missing)" -ForegroundColor Green
+                Write-Host "   Action           : COPIED $Label config (config was missing)" -ForegroundColor Green
+                $script:CfgCopied++
             }
         }
         catch {
@@ -2055,13 +2561,366 @@ function Update-ImageRightConfigs {
         }
     }
 
-    Write-Host ""
-    Write-Host "Original files backed up to: $BackupFolder" -ForegroundColor Cyan
+    if (-not $NoBackup) {
+        Write-Host ""
+        Write-Host "Original files backed up to: $BackupFolder" -ForegroundColor Cyan
+    }
     return $Errors
 }
 
 # ----------------------------------------------------------------------------
-# ImageRight folder permissions check (option 6)
+# Optional apps: ImageRight Scanner, Enterprise Management Console, Workflow Studio
+# Installed ad hoc by option 2, and upgraded by option 1 only when they are already installed.
+# ----------------------------------------------------------------------------
+function Get-AdminPackage {
+    # Downloads (BITS first, Invoke-WebRequest fallback), SHA-256 verifies, and extracts the optional app (admin)
+    # package. Throws if it cannot be downloaded, fails verification, or cannot be extracted.
+    if ($AdminExpectedSha256 -notmatch '^[0-9A-Fa-f]{64}$') {
+        throw "AdminExpectedSha256 is missing or is not a valid 64-character SHA-256 value. Refusing to download an unverifiable package."
+    }
+
+    Write-Info "Optional app package: $AdminZipUrl"
+
+    # Clear any previous download/extraction so stale files are never used
+    foreach ($item in @($AdminZipPath, $AdminFolder)) {
+        if (Test-Path -LiteralPath $item) {
+            Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop
+        }
+    }
+
+    $downloaded   = $false
+    $hashMismatch = $null
+    for ($attempt = 1; $attempt -le $DownloadRetries; $attempt++) {
+        Write-Info "Downloading optional app package (attempt $attempt of $DownloadRetries). This can take several minutes..." -Key
+        try {
+            Save-FileWithFallback -Url $AdminZipUrl -Destination $AdminZipPath
+
+            if ((Test-Path -LiteralPath $AdminZipPath) -and (Get-Item -LiteralPath $AdminZipPath).Length -gt 0) {
+                Write-Info "Download complete. Verifying SHA-256 hash..."
+                $actualHash = (Get-FileHash -LiteralPath $AdminZipPath -Algorithm SHA256).Hash
+                if ($actualHash -ieq $AdminExpectedSha256) {
+                    Write-Ok "Optional app package verified (SHA-256 match)." -Key
+                    $downloaded = $true
+                }
+                else {
+                    # A hash mismatch is not retried: stop and fail
+                    $hashMismatch = $actualHash
+                }
+                break
+            }
+            Write-Warn "The downloaded file is missing or empty."
+        }
+        catch {
+            Write-Warn "Download attempt $attempt failed: $($_.Exception.Message)"
+        }
+
+        if (Test-Path -LiteralPath $AdminZipPath) {
+            Remove-Item -LiteralPath $AdminZipPath -Force -ErrorAction SilentlyContinue
+        }
+        if ($attempt -lt $DownloadRetries) { Start-Sleep -Seconds 5 }
+    }
+
+    if ($hashMismatch) {
+        Remove-Item -LiteralPath $AdminZipPath -Force -ErrorAction SilentlyContinue
+        throw "SHA-256 mismatch for the optional app package. Expected $AdminExpectedSha256 but got $hashMismatch. The download was discarded."
+    }
+
+    if (-not $downloaded) {
+        throw "The optional app package could not be downloaded from $AdminZipUrl."
+    }
+
+    Write-Info "Extracting optional app package to $TempRoot ..."
+    Unblock-File -LiteralPath $AdminZipPath
+    Expand-Archive -LiteralPath $AdminZipPath -DestinationPath $TempRoot -Force -ErrorAction Stop
+
+    if (-not (Test-Path -LiteralPath $AdminFolder)) {
+        throw "The optional app folder was not found after extraction: $AdminFolder"
+    }
+    Write-Ok "Extraction complete."
+    $script:AdminPackageReady = $true
+}
+
+function Remove-AdminPackage {
+    # Removes the downloaded optional app zip and extracted folder, quietly (only failures are reported).
+    if ($ConfigKeepPackage) { return }
+
+    foreach ($item in @($AdminZipPath, $AdminFolder)) {
+        if (Test-Path -LiteralPath $item) {
+            try {
+                Remove-Item -LiteralPath $item -Recurse -Force -ErrorAction Stop
+            }
+            catch {
+                Write-Warn "Could not remove $item - $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
+function Initialize-AdminPackage {
+    # Makes sure the optional app package is downloaded, verified, and extracted (once per run), then confirms the
+    # MSIs for the given apps are in it. Throws if any is missing.
+    param([Parameter(Mandatory = $true)][object[]]$Apps)
+
+    if (-not $script:AdminPackageReady) { Get-AdminPackage }
+
+    $missing = @()
+    foreach ($a in $Apps) {
+        $f = Join-Path $AdminFolder $a.Msi
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { $missing += $f }
+    }
+    if ($missing.Count -gt 0) {
+        throw "The optional app package is missing MSI file(s):`n  $($missing -join "`n  ")"
+    }
+    Write-Ok "All required optional app MSI files are present."
+}
+
+function Get-MsiProductInfo {
+    # Reads ProductName and ProductVersion from the Property table of an .msi file (nothing is installed or changed).
+    # Either value is $null if it can't be read.
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $result    = [ordered]@{ ProductName = $null; ProductVersion = $null }
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $db        = $null
+    try {
+        $db = Invoke-ComMember $installer 'OpenDatabase' 'InvokeMethod' @($Path, 0)    # 0 = read-only
+        foreach ($property in 'ProductName', 'ProductVersion') {
+            $view = $record = $null
+            try {
+                $query  = "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$property'"
+                $view   = Invoke-ComMember $db 'OpenView' 'InvokeMethod' @($query)
+                Invoke-ComMember $view 'Execute' 'InvokeMethod' | Out-Null
+                $record = Invoke-ComMember $view 'Fetch' 'InvokeMethod'
+                if ($record) { $result[$property] = Invoke-ComMember $record 'StringData' 'GetProperty' @(1) }
+            }
+            finally {
+                if ($view) { try { Invoke-ComMember $view 'Close' 'InvokeMethod' | Out-Null } catch { } }
+                foreach ($com in @($record, $view)) {
+                    if ($com) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($com) }
+                }
+            }
+        }
+    }
+    catch { Write-Verbose "Could not read the properties of ${Path}: $($_.Exception.Message)" }
+    finally {
+        foreach ($com in @($db, $installer)) {
+            if ($com) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($com) }
+        }
+    }
+    [pscustomobject]$result
+}
+
+function Get-AppMsiPath {
+    # Where an app's MSI is after its package has been extracted.
+    param([Parameter(Mandatory = $true)]$App)
+    if ($App.Package -eq 'Installer') { Join-Path $InstallerFolder $App.Msi } else { Join-Path $AdminFolder $App.Msi }
+}
+
+function Get-AppsForChoice {
+    # Turns a -App / menu choice into the app definition(s) to install.
+    param([Parameter(Mandatory = $true)][string]$Choice)
+
+    $apps = switch ($Choice) {
+        'IRScanner'   { @($OptionalApps | Where-Object { $_.Key -eq 'Scanner' }) }
+        'IRAdminApps' { @($OptionalApps | Where-Object { $_.Key -in 'Admin', 'WFStudio' }) }
+        default       { @($BaseApps | Where-Object { $_.Key -eq $Choice }) }
+    }
+    if (@($apps).Count -eq 0) { throw "Unknown app '$Choice'." }
+    @($apps)
+}
+
+function Initialize-AppPackages {
+    # Makes sure the package(s) the given apps come from are downloaded, verified, and extracted (once per run), then
+    # confirms each app's MSI is there. Throws if any is missing.
+    param([Parameter(Mandatory = $true)][object[]]$Apps)
+
+    $installerApps = @($Apps | Where-Object { $_.Package -eq 'Installer' })
+    if ($installerApps.Count -gt 0) {
+        if (-not $script:InstallerPackageReady) {
+            Get-InstallerPackage
+            Expand-InstallerPackage
+            $script:InstallerPackageReady = $true
+        }
+        $missing = @($installerApps | ForEach-Object { Get-AppMsiPath -App $_ } | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) })
+        if ($missing.Count -gt 0) {
+            throw "The installer package is missing MSI file(s):`n  $($missing -join "`n  ")"
+        }
+        Write-Ok "All required installer MSI files are present."
+    }
+
+    $adminApps = @($Apps | Where-Object { $_.Package -eq 'Admin' })
+    if ($adminApps.Count -gt 0) { Initialize-AdminPackage -Apps $adminApps }
+}
+
+function Initialize-ConfigSource {
+    # Makes sure the config package is downloaded, verified, and extracted (once per run), finds the THGx / RIV
+    # folder in it, and confirms the named config files are in that folder. Returns the folder path.
+    param(
+        [Parameter(Mandatory = $true)][string]$ConfigName,
+        [string[]]$ConfigNames = @()
+    )
+
+    if (-not $script:ConfigPackageReady) { Get-ConfigPackage }
+
+    $source  = Get-ConfigSourceFolder -ConfigName $ConfigName
+    $missing = @()
+    foreach ($c in $IRConfigFiles) {
+        if ($c.Name -notin $ConfigNames) { continue }
+        $f = Join-Path $source (Split-Path -Path $c.Path -Leaf)
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { $missing += $f }
+    }
+    if ($missing.Count -gt 0) {
+        throw "The $ConfigName config package folder is missing config file(s):`n  $($missing -join "`n  ")"
+    }
+    $source
+}
+
+function Get-OptionalAppPlan {
+    # Which optional apps need upgrading in option 1. They are only ever upgraded when already installed, and only
+    # those below their MinVersion (26.1.*); the core upgrade leaves them alone. Emits the app definitions that need
+    # work.
+    $installedApps = @(Get-InstalledApplication)
+    foreach ($app in $OptionalApps) {
+        $entry = Test-AppInstalled -DisplayName $app.AppName -InstalledApps $installedApps
+        if (-not $entry) {
+            Write-Info "  $($app.Name): not installed - skipped (optional apps are only upgraded when already present)."
+            continue
+        }
+
+        $installed = $null
+        try { $installed = [version]$entry.DisplayVersion } catch { }
+
+        if (-not $installed) {
+            Write-Warn "$($app.Name): installed but version '$($entry.DisplayVersion)' could not be parsed - will be upgraded."
+            $app
+        }
+        elseif ($installed -lt $app.MinVersion) {
+            Write-Info "  $($app.Name) ${installed}: below $(Format-VersionLine $app.MinVersion) - will be upgraded." -Key
+            $app
+        }
+        else {
+            Write-Info "  $($app.Name) ${installed}: already on $(Format-VersionLine $app.MinVersion) or later - skipped."
+        }
+    }
+}
+
+function Uninstall-InstalledEntry {
+    # Silently uninstalls one Add/Remove Programs entry (an MSI product). Throws on failure.
+    param([Parameter(Mandatory = $true)]$Entry)
+
+    $productCode = Split-Path -Path $Entry.PSPath -Leaf
+    if ($productCode -notmatch '^\{[0-9A-Fa-f\-]{36}\}$') {
+        throw "'$($Entry.DisplayName)' is not an MSI product and cannot be uninstalled automatically."
+    }
+
+    $logFile = Join-Path $MsiLogFolder ("Uninstall_{0}.log" -f ($productCode -replace '[{}]', ''))
+    $msiArgs = @('/x', "`"$productCode`"", '/qn', '/norestart', "/l*v `"$logFile`"")
+
+    # 1605 = product not installed (stale entry) - treat as OK
+    Invoke-MsiStep -StepName "Uninstall $($Entry.DisplayName)" -Arguments $msiArgs -ExtraOkCodes @(1605)
+}
+
+function Install-AppMsi {
+    # Installs one app's MSI (from the installer or optional app package), silently, with a verbose log.
+    param([Parameter(Mandatory = $true)]$App)
+
+    $msi     = Get-AppMsiPath -App $App
+    $logFile = Join-Path $MsiLogFolder "Install_$($App.Key).log"
+    $msiArgs = @('/i', "`"$msi`"", '/quiet', '/norestart', 'ALLUSERS=1', "/l*v `"$logFile`"")
+
+    $extra = @()
+    if ($App.ExtraOkCodes) { $extra = @($App.ExtraOkCodes) }
+
+    Write-Info "Installing $($App.Name)..." -Key
+    Invoke-MsiStep -StepName $App.Name -Arguments $msiArgs -ExtraOkCodes $extra
+}
+
+function Install-ImageRightApps {
+    # Installs (or upgrades) the given apps from their packages, then copies each installed app's config (if it has
+    # one) from the config package (no backup, folders created as needed). An installed copy is uninstalled first.
+    # With -SkipIfCurrent (option 2) an app that is already installed at or above the version being installed is
+    # left alone. With -SnapshotFolder (an upgrade that is keeping the existing configs) the saved config files are
+    # put back instead of being copied from the config package.
+    # Throws on any failure.
+    param(
+        [Parameter(Mandatory = $true)][object[]]$Apps,
+        [Parameter(Mandatory = $true)][string]$ConfigName,
+        [switch]$SkipIfCurrent,
+        [string]$SnapshotFolder
+    )
+
+    # Packages are normally ready already (fetched and verified earlier); this fetches them if they are not
+    Initialize-AppPackages -Apps $Apps
+    $configNames  = @($Apps | ForEach-Object { $_.ConfigNames })
+    $configSource = $null
+    if ((-not $SnapshotFolder) -and $configNames.Count -gt 0) {
+        $configSource = Initialize-ConfigSource -ConfigName $ConfigName -ConfigNames $configNames
+    }
+
+    $installedApps = @(Get-InstalledApplication)
+    $installedNow  = @()
+
+    foreach ($app in $Apps) {
+        # The MSI says what it installs: its product name finds an installed copy, its version is the target
+        $info        = Get-MsiProductInfo -Path (Get-AppMsiPath -App $app)
+        $displayName = if ($app.AppName) { $app.AppName } else { $info.ProductName }
+        $entry       = $null
+        if ($displayName) { $entry = Test-AppInstalled -DisplayName $displayName -InstalledApps $installedApps }
+
+        if ($entry -and $SkipIfCurrent) {
+            $version = $null
+            try { $version = [version]$entry.DisplayVersion } catch { }
+            # Current means on the app's version line (26.1.*) or later; the MSI's own version is only the fallback
+            $target = $null
+            if ($app.MinVersion) { $target = $app.MinVersion }
+            else { try { $target = [version]$info.ProductVersion } catch { } }
+
+            if ($version -and $target -and $version -ge $target) {
+                Write-Ok "$($app.Name) $version is already installed (expected $(Format-VersionLine $target) or later). Nothing to do." -Key
+                continue
+            }
+        }
+
+        if ($entry) {
+            Write-Info "Removing the existing $($app.Name) $($entry.DisplayVersion) first..."
+            Uninstall-InstalledEntry -Entry $entry
+        }
+
+        Install-AppMsi -App $app
+        $installedNow += $app
+    }
+
+    if ($installedNow.Count -eq 0) {
+        Write-Info "No apps were installed, so no configuration was applied."
+        return
+    }
+
+    $names = @($installedNow | ForEach-Object { $_.ConfigNames })
+    if ($names.Count -eq 0) {
+        Write-Info "No config file is defined for the installed app(s)."
+        return
+    }
+
+    if ($SnapshotFolder) {
+        Write-Info "Restoring the existing configs for: $(($installedNow | ForEach-Object { $_.Name }) -join ', ')" -Key
+        $restoreErrors = Invoke-Muted { Restore-ConfigSnapshot -Folder $SnapshotFolder -OnlyNames $names }
+        if ($restoreErrors -gt 0) {
+            throw "Restoring the saved configs finished with $restoreErrors error(s). See the log: $LogPath"
+        }
+        Write-Ok "Existing configs restored." -Key
+        return
+    }
+
+    Write-Info "Installing the $ConfigName configs for: $(($installedNow | ForEach-Object { $_.Name }) -join ', ')" -Key
+    $errors = Invoke-Muted { Update-ImageRightConfigs -SourceFolder $configSource -Label $ConfigName -CreateMissingFolders -NoBackup -OnlyNames $names }
+    Write-ConfigUpdateSummary -Label $ConfigName -Errors $errors
+    if ($errors -gt 0) {
+        throw "Installing the $ConfigName configs finished with $errors error(s). See the log: $LogPath"
+    }
+}
+
+# ----------------------------------------------------------------------------
+# ImageRight folder permissions check (option 7)
 # Verifies BUILTIN\Users (S-1-5-32-545) has Full Control on the ImageRight folders and applies it, with the same
 # logic as the install flow (Set-IRFolderPermissions), where it is missing.
 # ----------------------------------------------------------------------------
@@ -2156,7 +3015,7 @@ function Invoke-ImageRightPermissions {
 }
 
 # ----------------------------------------------------------------------------
-# Destructive removal (option 7)
+# Destructive removal (option 8)
 # Built from the Revo-style deep uninstaller in leftover-only mode: the applications' own uninstallers are
 # NOT run. Scans by name, shows the findings, and permanently deletes the ones you select.
 # ----------------------------------------------------------------------------
@@ -2540,8 +3399,8 @@ function Find-IRLeftovers {
 function Get-DeepRemovalFindings {
     # Stops the running apps, builds the search terms, scans, and returns the indexed findings
     # (nothing is returned when there are no findings).
-    Write-Warn "This option does NOT run the applications' own uninstallers. Use it only when option 3 could not remove them."
-    Write-Info "Safety: nothing inside C:\Windows (or reached through a link into it) is ever deleted."
+    Write-Warn "This option does NOT run the applications' own uninstallers. Use it only when option 4 could not remove them."
+    Write-Info "Safety: nothing inside C:\Windows (or reached through a link into it) is ever deleted." -Key
     Stop-ImageRightForRemoval
 
     $entries = @(Get-IRRemovalEntries)
@@ -2557,7 +3416,7 @@ function Get-DeepRemovalFindings {
     $publishers = @($entries | ForEach-Object { Get-CleanPublisher $_.Publisher } | Where-Object { $_ } | Sort-Object -Unique)
     Write-Info "Search terms: $($terms -join ' | ')$(if ($publishers) { '   Publisher: ' + ($publishers -join ', ') })"
 
-    Write-Info "Scanning files, folders, registry, Windows Installer data, services, and scheduled tasks..."
+    Write-Info "Scanning files, folders, registry, Windows Installer data, services, and scheduled tasks..." -Key
     $found = @(Find-IRLeftovers -Entries $entries -Terms $terms -Publishers $publishers)
 
     # Never list or offer the always-excluded items (see $DeepExcludeNames)
@@ -2572,8 +3431,8 @@ function Get-DeepRemovalFindings {
     $found        = @($found | Where-Object { $_.Type -ne 'ScheduledTask' })
     if ($taskFindings.Count -gt 0) {
         Write-Warn "Scheduled task(s) matched but will NOT be removed (their definitions are stored inside C:\Windows, which this option never modifies):"
-        foreach ($t in $taskFindings) { Write-Info "  $($t.Path)   [$($t.Reason)]" }
-        Write-Info "  To remove one yourself: Unregister-ScheduledTask -TaskName '<name>' -Confirm:`$false"
+        foreach ($t in $taskFindings) { Write-Info "  $($t.Path)   [$($t.Reason)]" -Key }
+        Write-Info "  To remove one yourself: Unregister-ScheduledTask -TaskName '<name>' -Confirm:`$false" -Key
     }
 
     # Never offer anything inside (or reaching into) the Windows directory
@@ -2639,7 +3498,7 @@ function Remove-LeftoverItems {
             $handled = $true
             switch ($item.Type) {
                 { $_ -in 'Folder', 'File' } {
-                    Write-Info "Deleting [$($item.Type)] $($item.Path)"
+                    Write-Info "Deleting [$($item.Type)] $($item.Path)" -Key
                     for ($attempt = 1; $attempt -le $ForceRemoveRetries; $attempt++) {
                         try {
                             Remove-PathSafely -Path $item.Path
@@ -2653,11 +3512,11 @@ function Remove-LeftoverItems {
                     }
                 }
                 'Registry' {
-                    Write-Info "Deleting [Registry] $($item.Path)"
+                    Write-Info "Deleting [Registry] $($item.Path)" -Key
                     Remove-Item -LiteralPath "Registry::$($item.Path)" -Recurse -Force -ErrorAction Stop
                 }
                 'Service' {
-                    Write-Info "Stopping and deleting [Service] $($item.Path)"
+                    Write-Info "Stopping and deleting [Service] $($item.Path)" -Key
                     Stop-Service -Name $item.Path -Force -ErrorAction SilentlyContinue
                     & sc.exe delete $item.Path | Out-Null
                     if ($LASTEXITCODE -ne 0) { throw "sc.exe delete failed (exit $LASTEXITCODE)" }
@@ -2694,8 +3553,58 @@ function Test-InteractiveSession {
     return $true
 }
 
+function Show-OptionalAppMenu {
+    # Sub-menu of the single-app menu. Returns 'IRScanner' or 'IRAdminApps', or $null for Back.
+    while ($true) {
+        Write-Host ""
+        Write-Host "  Install Optional Apps:"
+        Write-Host "    1) ImageRight Scanner"
+        Write-Host "    2) ImageRight Enterprise Management Console and Workflow Studio"
+        Write-Host "    B) Back"
+        Write-Host ""
+
+        $choice = (Read-Host "Select an app").Trim()
+        switch -Regex ($choice) {
+            '^1$'    { return 'IRScanner' }
+            '^2$'    { return 'IRAdminApps' }
+            '^[Bb]$' { return $null }
+            default  { Write-Warn "'$choice' is not a valid selection. Enter 1, 2, or B." }
+        }
+    }
+}
+
+function Show-AppMenu {
+    # Menu for option 2 (Install Single ImageRight App). Lists the suite apps by name and returns the app to install
+    # (the Key that -App takes), or $null for Back.
+    while ($true) {
+        Write-Host ""
+        Write-Host "  Install a single ImageRight app:"
+        for ($i = 0; $i -lt $BaseApps.Count; $i++) {
+            Write-Host ("    {0}) {1}" -f ($i + 1), $BaseApps[$i].Name)
+        }
+        Write-Host "    0) Install Optional Apps"
+        Write-Host "    B) Back"
+        Write-Host ""
+
+        $choice = (Read-Host "Select an app").Trim()
+        if ($choice -match '^[1-9]$' -and [int]$choice -le $BaseApps.Count) {
+            return $BaseApps[[int]$choice - 1].Key
+        }
+        elseif ($choice -match '^0$') {
+            $optional = Show-OptionalAppMenu
+            if ($optional) { return $optional }
+        }
+        elseif ($choice -match '^[Bb]$') {
+            return $null
+        }
+        else {
+            Write-Warn "'$choice' is not a valid selection. Enter 1-$($BaseApps.Count), 0, or B."
+        }
+    }
+}
+
 function Show-ConfigMenu {
-    # Sub-menu for option 5. Returns '5.1' (THGx), '5.2' (RIV), or $null for Back.
+    # Sub-menu for option 6. Returns '6.1' (THGx), '6.2' (RIV), or $null for Back.
     while ($true) {
         Write-Host ""
         Write-Host "  ImageRight Config Update - choose a configuration:"
@@ -2706,8 +3615,8 @@ function Show-ConfigMenu {
 
         $choice = (Read-Host "Select a configuration").Trim()
         switch -Regex ($choice) {
-            '^(1|5\.1)$' { return '5.1' }
-            '^(2|5\.2)$' { return '5.2' }
+            '^(1|6\.1)$' { return '6.1' }
+            '^(2|6\.2)$' { return '6.2' }
             '^[Bb]$'     { return $null }
             default      { Write-Warn "'$choice' is not a valid selection. Enter 1, 2, or B." }
         }
@@ -2715,123 +3624,47 @@ function Show-ConfigMenu {
 }
 
 function Show-ModeMenu {
-    # Returns '1', '2', '3', '4', '5.1' (config update THGx), '5.2' (config update RIV), '6', '7', or '0' (quit).
+    # Returns '1' to '5', '6.1' (config update THGx), '6.2' (config update RIV), '7', '8', or '0' (quit).
     while ($true) {
         Write-Host ""
         Write-Host "================================================================" -ForegroundColor Cyan
-        Write-Host "|                  ImageRight 25R1 Deployment                  |" -ForegroundColor Cyan
+        Write-Host "|                     ImageRight Toolkit                       |" -ForegroundColor Cyan
         Write-Host "================================================================" -ForegroundColor Cyan
-        Write-Host "  1) Apply ImageRight 25R1 Updates"
-        Write-Host "  2) Install ImageRight 25R1 and Updates"
-        Write-Host "  3) Uninstall ImageRight"
-        Write-Host "  4) ImageRight Config Check"
-        Write-Host "  5) ImageRight Config Update"
-        Write-Host "  6) ImageRight Permissions Check"
-        Write-Host "  7) Destructive ImageRight Removal"
+        Write-Host "  1) Install ImageRight Suite"
+        Write-Host "  2) Install Single ImageRight App"
+        Write-Host "  3) Install ImageRight Updates"
+        Write-Host "  4) Uninstall ImageRight"
+        Write-Host "  5) ImageRight Health Check"
+        Write-Host "  6) ImageRight Config Update"
+        Write-Host "  7) ImageRight Permissions Check"
+        Write-Host "  8) Destructive ImageRight Removal"
         Write-Host "  Q) Quit"
         Write-Host ""
 
         $choice = (Read-Host "Select an option").Trim()
         switch -Regex ($choice) {
-            '^1$'     { return '1' }
-            '^2$'     { return '2' }
-            '^3$'     { return '3' }
-            '^4$'     { return '4' }
-            '^5$'     {
+            '^[1-5]$' { return $choice }
+            '^6$'     {
                 $sub = Show-ConfigMenu
                 if ($sub) { return $sub }
             }
-            '^6$'     { return '6' }
-            '^7$'     { return '7' }
+            '^[78]$'  { return $choice }
             '^[Qq]$'  { return '0' }
-            default   { Write-Warn "'$choice' is not a valid selection. Enter 1, 2, 3, 4, 5, 6, 7, or Q." }
+            default   { Write-Warn "'$choice' is not a valid selection. Enter a number from 1 to 8, or Q." }
         }
     }
-}
-
-# ----------------------------------------------------------------------------
-# BITS test mode (-TestBits): exercises only the BITS download path, installs nothing
-# ----------------------------------------------------------------------------
-function Invoke-BitsTest {
-    $testPath = Join-Path $TempRoot 'BitsTest.zip'
-    $passed   = $false
-
-    Write-Host ""
-    Write-Host "BITS test mode - nothing will be installed or changed." -ForegroundColor Cyan
-
-    try {
-        # 1. BITS cmdlet
-        Write-Info "Checking for the Start-BitsTransfer cmdlet..."
-        if (-not (Get-Command -Name Start-BitsTransfer -ErrorAction SilentlyContinue)) {
-            throw "Start-BitsTransfer is not available on this system."
-        }
-        Write-Ok "Start-BitsTransfer is available."
-
-        # 2. BITS service (it normally starts on demand, so 'Stopped' is fine; 'Disabled' is not)
-        Write-Info "Checking the BITS service..."
-        $svc = Get-Service -Name 'BITS' -ErrorAction SilentlyContinue
-        if (-not $svc) {
-            throw "The BITS service was not found."
-        }
-        Write-Info "BITS service status: $($svc.Status), start type: $($svc.StartType)"
-        if ("$($svc.StartType)" -eq 'Disabled') {
-            throw "The BITS service is disabled."
-        }
-
-        # 3. Download with BITS only (no fallback)
-        if (Test-Path -LiteralPath $testPath) {
-            Remove-Item -LiteralPath $testPath -Force
-        }
-        Write-Info "Downloading $ZipUrl with BITS only..."
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        Start-BitsDownload -Url $ZipUrl -Destination $testPath
-        $sw.Stop()
-
-        $size    = (Get-Item -LiteralPath $testPath).Length
-        $seconds = [math]::Max($sw.Elapsed.TotalSeconds, 0.001)
-        Write-Ok ("BITS download complete: {0:N0} bytes ({1:N1} MB) in {2:N1} s ({3:N1} MB/s)." -f $size, ($size / 1MB), $seconds, (($size / 1MB) / $seconds))
-
-        # 4. Integrity
-        if ($ExpectedSha256 -match '^[0-9A-Fa-f]{64}$') {
-            Write-Info "Verifying SHA-256 hash..."
-            $hash = (Get-FileHash -LiteralPath $testPath -Algorithm SHA256).Hash
-            if ($hash -ine $ExpectedSha256) {
-                throw "SHA-256 mismatch. Expected $ExpectedSha256 but got $hash."
-            }
-            Write-Ok "SHA-256 verified."
-        }
-        else {
-            Write-Warn "ExpectedSha256 is not a valid value; skipping hash verification in this test."
-        }
-
-        $passed = $true
-    }
-    catch {
-        Write-Host ""
-        Write-Host "BITS test failed: $($_.Exception.Message)" -ForegroundColor Red
-    }
-    finally {
-        if (Test-Path -LiteralPath $testPath) {
-            Remove-Item -LiteralPath $testPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-
-    Write-Host ""
-    if ($passed) {
-        Write-Host ("[{0}] BITS test PASSED." -f (Get-Date -Format 'HH:mm:ss')) -ForegroundColor Green
-        return 0
-    }
-    Write-Host ("[{0}] BITS test FAILED. Installs on this machine will fall back to Invoke-WebRequest." -f (Get-Date -Format 'HH:mm:ss')) -ForegroundColor Red
-    return 1
 }
 
 # ----------------------------------------------------------------------------
 # Run one selected option (the interactive menu can run several in one session)
 # ----------------------------------------------------------------------------
 function Invoke-RunMode {
-    # Runs one option ('1'-'4', '5.1', '5.2') start to finish and sets $script:RunExitCode.
+    # Runs one option ('1'-'8', '6.1', '6.2') start to finish and sets $script:RunExitCode. -AppChoice is the app for option 2.
     # The result is passed back through $script:RunExitCode (not the pipeline).
-    param([Parameter(Mandatory = $true)][string]$Selected)
+    param(
+        [Parameter(Mandatory = $true)][string]$Selected,
+        [string]$AppChoice
+    )
 
     $script:RunExitCode = 1
     $script:RunCount++
@@ -2846,48 +3679,84 @@ function Invoke-RunMode {
     $script:DeepFailedCount       = 0
     $script:BitsDisabled          = $false
     $script:RunStamp              = Get-Date -Format 'yyyyMMdd_HHmmss'
-    $script:TotalSteps            = 9
-    $script:PatchStep             = 8
-    $script:CleanupStep           = 9
+    $script:TotalSteps            = 10
+    $script:OptionalStep          = 8
+    $script:PatchStep             = 9
+    $script:CleanupStep           = 10
+    $script:ConfigPackageReady    = $false
+    $script:AdminPackageReady     = $false
+    $script:InstallerPackageReady = $false
+    $script:SuppressBitsProgress  = $false
 
     $RunMode       = 0
     $ConfigProfile = $null
     switch ($Selected) {
-        '5.1'   { $RunMode = 5; $ConfigProfile = 'THGx' }
-        '5.2'   { $RunMode = 5; $ConfigProfile = 'RIV' }
+        '6.1'   { $RunMode = 6; $ConfigProfile = 'THGx' }
+        '6.2'   { $RunMode = 6; $ConfigProfile = 'RIV' }
         default { $RunMode = [int]$Selected }
     }
 
-    if ($RunMode -ne 2 -and $SkipPatches) {
-        Write-Host "-SkipPatches applies only to option 2 (Install ImageRight 25R1 and Updates)." -ForegroundColor Red
+    if (($RunMode -notin 1, 2) -and $SkipPatches) {
+        Write-Host "-SkipPatches applies only to the install options 1 and 2." -ForegroundColor Red
         return
     }
 
-    # Option 7 deletes things by name, so a person must review the findings first
-    if ($RunMode -eq 7 -and -not (Test-InteractiveSession)) {
-        Write-Host "Option 7 (destructive removal) needs an interactive session so the findings can be reviewed before anything is deleted. Nothing was changed." -ForegroundColor Red
+    if (($RunMode -notin 1, 2) -and $riv) {
+        Write-Host "-riv applies only to the install options 1 and 2. For the config update use option 6.2." -ForegroundColor Red
         return
     }
 
-    $UpdateOnly    = ($RunMode -eq 1)
-    $UninstallOnly = ($RunMode -eq 3)
-    $CheckOnly     = ($RunMode -eq 4)
-    $ConfigUpdate  = ($RunMode -eq 5)
-    $PermCheck     = ($RunMode -eq 6)
-    $DeepRemove    = ($RunMode -eq 7)
+    # Options 1 and 2 start from THGx; the config set is then matched to the machine (or forced to RIV with -riv)
+    # once the flow runs (see Resolve-ConfigProfile)
+    if ($RunMode -in 1, 2) {
+        $ConfigProfile = if ($riv) { 'RIV' } else { 'THGx' }
+    }
+
+    # Option 8 deletes things by name, so a person must review the findings first
+    if ($RunMode -eq 8 -and -not (Test-InteractiveSession)) {
+        Write-Host "Option 8 (destructive removal) needs an interactive session so the findings can be reviewed before anything is deleted. Nothing was changed." -ForegroundColor Red
+        return
+    }
+
+    $UpdateOnly    = ($RunMode -eq 3)
+    $AdHocInstall  = ($RunMode -eq 2)
+    $UninstallOnly = ($RunMode -eq 4)
+    $CheckOnly     = ($RunMode -eq 5)
+    $ConfigUpdate  = ($RunMode -eq 6)
+    $PermCheck     = ($RunMode -eq 7)
+    $DeepRemove    = ($RunMode -eq 8)
+
+    # The app(s) option 2 installs, and the patches that go with them
+    $AdHocApps = @()
+    if ($AdHocInstall) {
+        if (-not $AppChoice) {
+            Write-Host "Option 2 (Install Single ImageRight App) needs an app. Nothing was changed." -ForegroundColor Red
+            return
+        }
+        $AdHocApps = @(Get-AppsForChoice -Choice $AppChoice)
+    }
+    $adHocPrefixes = @($AdHocApps | Where-Object { $_.PatchPrefix } | ForEach-Object { $_.PatchPrefix })
+
+    $rivNote   = if ($riv) { ' (RIV configs)' } else { '' }
     $ModeLabel = switch ($RunMode) {
-        1 { 'Option 1 - Apply ImageRight 25R1 Updates' }
-        2 { 'Option 2 - Install ImageRight 25R1 and Updates' }
-        3 { 'Option 3 - Uninstall ImageRight' }
-        4 { 'Option 4 - ImageRight Config Check' }
-        5 { "Option $Selected - ImageRight Config Update ($ConfigProfile)" }
-        6 { 'Option 6 - ImageRight Permissions Check' }
-        7 { 'Option 7 - Destructive ImageRight Removal' }
+        1 { "Option 1 - Install ImageRight Suite$rivNote" }
+        2 { "Option 2 - Install Single ImageRight App ($AppChoice)$rivNote" }
+        3 { 'Option 3 - Install ImageRight Updates' }
+        4 { 'Option 4 - Uninstall ImageRight' }
+        5 { 'Option 5 - ImageRight Health Check' }
+        6 { "Option $Selected - ImageRight Config Update ($ConfigProfile)" }
+        7 { 'Option 7 - ImageRight Permissions Check' }
+        8 { 'Option 8 - Destructive ImageRight Removal' }
     }
     if ($UpdateOnly) {
         $script:TotalSteps  = 2
         $script:PatchStep   = 2
         $script:CleanupStep = 2
+    }
+    elseif ($AdHocInstall) {
+        $script:TotalSteps  = 5
+        $script:PatchStep   = 4
+        $script:CleanupStep = 5
     }
     elseif ($UninstallOnly) {
         $script:TotalSteps  = 4
@@ -2911,23 +3780,13 @@ function Invoke-RunMode {
     }
 
     $ExitCode = 1
-    $transcriptStarted = $false
 
     try {
-        Write-Step 1 'Pre-checks'
         Initialize-Environment
+        Start-RunLog
+        Write-Step 1 'Pre-checks'
 
-        try {
-            $transcriptArgs = @{ Path = $TranscriptPath; Force = $true }
-            if ($script:RunCount -gt 1) { $transcriptArgs['Append'] = $true }
-            Start-Transcript @transcriptArgs | Out-Null
-            $transcriptStarted = $true
-        }
-        catch {
-            Write-Warn "Could not start transcript: $($_.Exception.Message)"
-        }
-
-        Write-Info "Script version $ScriptVersion. Mode: $ModeLabel"
+        Write-Info "Script version $ScriptVersion. Mode: $ModeLabel" -Key
         if ($CheckOnly -or $ConfigUpdate -or $PermCheck) {
             Write-Info "Running ImageRight applications are left open in this mode."
         }
@@ -2937,21 +3796,21 @@ function Invoke-RunMode {
         Write-Ok "Pre-checks complete."
 
         if ($CheckOnly) {
-            Write-Step 2 'Checking ImageRight configuration files'
-            $configFailures = Test-ImageRightConfigs
+            Write-Step 2 'Checking ImageRight products and configuration files'
+            $configFailures = Invoke-ImageRightHealthCheck
 
             if ($configFailures -eq 0) {
                 $ExitCode = 0
             }
             else {
-                Write-Warn "The configuration check found $configFailures issue(s). Exit code 1."
+                Write-Warn "The health check found $configFailures issue(s). Exit code 1."
                 $ExitCode = 1
             }
         }
         elseif ($ConfigUpdate) {
             $runningIR = Get-Process -Name 'imageright*', 'IRInstallerService' -ErrorAction SilentlyContinue
             if ($runningIR) {
-                Write-Warn "ImageRight processes are running ($((($runningIR | Select-Object -ExpandProperty ProcessName -Unique) -join ', '))). New configs take effect after these apps/services are restarted."
+                Write-Warn "ImageRight processes are running ($((($runningIR | Select-Object -ExpandProperty ProcessName -Unique) -join ', '))). The apps pick up the new configs when they are restarted; running ImageRight services are restarted automatically after the files are replaced."
             }
 
             Write-Step 2 'Downloading and extracting the config package'
@@ -2967,17 +3826,27 @@ function Invoke-RunMode {
             }
 
             Write-Step 3 "Replacing configuration files with $ConfigProfile versions"
-            $updateErrors = Update-ImageRightConfigs -SourceFolder $configSource.FullName -Label $ConfigProfile
+            $updateErrors = Invoke-Muted { Update-ImageRightConfigs -SourceFolder $configSource.FullName -Label $ConfigProfile }
+            Write-ConfigUpdateSummary -Label $ConfigProfile -Errors $updateErrors
+
+            # The services read their configs at start, so restart the running ones once the files are replaced
+            if (($script:CfgReplaced + $script:CfgCopied) -gt 0) {
+                Restart-RunningImageRightServices
+            }
+            else {
+                Write-Info "No config files were changed, so no services were restarted."
+            }
 
             Write-Step 4 'Verifying configuration files'
-            $configFailures = Test-ImageRightConfigs
+            $configFailures = Invoke-Muted { Test-ImageRightConfigs }
+            Write-ConfigCheckSummary -Issues $configFailures
 
             if ($updateErrors -gt 0 -or $configFailures -gt 0) {
                 Write-Warn "Configuration update finished with $updateErrors update error(s) and $configFailures check issue(s). Exit code 1."
                 $ExitCode = 1
             }
             else {
-                Write-Ok "ImageRight configuration updated to $ConfigProfile."
+                Write-Ok "ImageRight configuration updated to $ConfigProfile." -Key
                 $ExitCode = 0
             }
         }
@@ -2998,7 +3867,7 @@ function Invoke-RunMode {
             $deepFindings = @(Get-DeepRemovalFindings)
 
             if ($deepFindings.Count -eq 0) {
-                Write-Ok "No ImageRight or Sagitta Launcher remnants were found."
+                Write-Ok "No ImageRight or Sagitta Launcher remnants were found." -Key
                 $ExitCode = 0
             }
             else {
@@ -3006,7 +3875,7 @@ function Invoke-RunMode {
                 $deepSelected = @(Select-LeftoverItems -Items $deepFindings -Title "Remnants of ImageRight and the Sagitta Launcher - select ONLY items you're sure about")
 
                 if ($deepSelected.Count -eq 0) {
-                    Write-Info "Nothing selected. No changes made."
+                    Write-Info "Nothing selected. No changes made." -Key
                     $ExitCode = 0
                 }
                 else {
@@ -3022,7 +3891,7 @@ function Invoke-RunMode {
                         $ExitCode = 1
                     }
                     else {
-                        Write-Ok "Removed $($script:DeepRemovedCount) item(s)."
+                        Write-Ok "Removed $($script:DeepRemovedCount) item(s)." -Key
                         $ExitCode = 0
                     }
                 }
@@ -3044,11 +3913,65 @@ function Invoke-RunMode {
                 $ExitCode = 3010
             }
             else {
-                Write-Ok "ImageRight and the Sagitta Launcher were removed."
+                Write-Ok "ImageRight and the Sagitta Launcher were removed." -Key
+                $ExitCode = 0
+            }
+        }
+        elseif ($AdHocInstall) {
+            Write-Step 2 'Downloading and verifying packages'
+            $adHocConfigNames = @($AdHocApps | ForEach-Object { $_.ConfigNames })
+            if ($adHocConfigNames.Count -gt 0) {
+                # Only an app with a config file needs a config set; match it to the machine (or RIV with -riv)
+                $configChoice  = Resolve-ConfigProfile -Riv:$riv
+                $ConfigProfile = $configChoice.Profile
+            }
+            Initialize-AppPackages -Apps $AdHocApps
+            if ($adHocConfigNames.Count -gt 0) {
+                $null = Initialize-ConfigSource -ConfigName $ConfigProfile -ConfigNames $adHocConfigNames
+            }
+
+            Write-Step 3 'Installing the app and applying its configuration'
+            Install-ImageRightApps -Apps $AdHocApps -ConfigName $ConfigProfile -SkipIfCurrent
+
+            # Patch just the app(s) this option installs. Failures here are warnings only, as in option 1.
+            Write-Step $script:PatchStep 'Applying latest patches for the installed app(s)'
+            if ($SkipPatches) {
+                Write-Info "Patching skipped (-SkipPatches)." -Key
+            }
+            elseif ($adHocPrefixes.Count -eq 0) {
+                Write-Info "No patches are defined for this app, so there is nothing to patch." -Key
+            }
+            else {
+                try {
+                    Invoke-ImageRightPatching -Prefixes $adHocPrefixes
+                }
+                catch {
+                    Write-Warn "Patching stopped unexpectedly: $($_.Exception.Message)"
+                    if ($script:PatchFailureCount -lt 1) { $script:PatchFailureCount = 1 }
+                }
+
+                if ($script:PatchFailureCount -gt 0) {
+                    Write-Warn "$($script:PatchFailureCount) patch item(s) failed or could not be applied. This does not affect the exit code. Review the output above and the logs in $MsiLogFolder."
+                }
+            }
+
+            if ($script:RebootRequired) {
+                Write-Warn "Install and patching complete. A reboot is required (exit code 3010)."
+                $ExitCode = 3010
+            }
+            else {
+                Write-Ok "Install and patching complete." -Key
                 $ExitCode = 0
             }
         }
         else {
+            $optionalPlan    = @()
+            $optionalFailed  = $false
+            $preserveConfigs = $false
+            $configSnapshot  = $null
+            $upgradeStatus   = @()
+            $upgradeApps     = @()
+
             if ($UpdateOnly) {
                 Write-Info "Applying updates only. The base install steps are skipped."
 
@@ -3056,48 +3979,137 @@ function Invoke-RunMode {
                     Where-Object { $_.DisplayName -eq $AppDisplayName } |
                     Select-Object -First 1
                 if (-not $desktopApp) {
-                    Write-Warn "'$AppDisplayName' is not installed on this machine, so most patches will be skipped. Use option 2 to install it."
+                    Write-Warn "'$AppDisplayName' is not installed on this machine, so most patches will be skipped. Use option 1 to install it."
                 }
                 $skipBaseInstall = $true
             }
             else {
-                Write-Step 2 'Checking installed version'
-                $skipBaseInstall = Test-ImageRightUpToDate
+                Write-Step 2 'Checking the installed apps'
+                $upgradeStatus   = @(Get-SuiteUpgradePlan)
+                $upgradeApps     = @($upgradeStatus | ForEach-Object { $_.App })
+                $skipBaseInstall = ($upgradeApps.Count -eq 0)
+
+                Write-Info "Checking the optional apps (Scanner, Enterprise Management Console, Workflow Studio)..."
+                $optionalPlan = @(Get-OptionalAppPlan)
+
+                # If any configs will be installed, decide which set now, while the existing configs are still on disk
+                $upgradeConfigNames = @($upgradeApps | ForEach-Object { $_.ConfigNames })
+                if (($upgradeConfigNames.Count -gt 0) -or ($optionalPlan.Count -gt 0)) {
+                    $configChoice    = Resolve-ConfigProfile -Riv:$riv -AllowPreserve
+                    $ConfigProfile   = $configChoice.Profile
+                    $preserveConfigs = $configChoice.Preserve
+                    $configSnapshot  = $configChoice.Snapshot
+                }
             }
 
             if (-not $skipBaseInstall) {
-                Write-Step 3 'Downloading installer package'
+                $upgradeConfigNames = @($upgradeApps | ForEach-Object { $_.ConfigNames })
+                $fetchConfigs       = (-not $preserveConfigs) -and ($upgradeConfigNames.Count -gt 0)
+
+                Write-Step 3 'Downloading packages'
                 Get-InstallerPackage
+                if ($fetchConfigs) { Get-ConfigPackage }          # not needed when the existing configs are being kept
+                if ($optionalPlan.Count -gt 0) { Get-AdminPackage }
 
-                Write-Step 4 'Extracting and verifying installer package'
+                Write-Step 4 'Extracting and verifying packages'
                 Expand-InstallerPackage
-                Assert-PayloadComplete
+                $script:InstallerPackageReady = $true
+                Initialize-AppPackages -Apps $upgradeApps
+                if ($fetchConfigs) {
+                    $configSource = Initialize-ConfigSource -ConfigName $ConfigProfile -ConfigNames $upgradeConfigNames
+                }
+                if ($optionalPlan.Count -gt 0) {
+                    # Verified now, before anything is removed, so the optional apps can be upgraded afterward
+                    Initialize-AdminPackage -Apps $optionalPlan
+                    if (-not $preserveConfigs) {
+                        $null = Initialize-ConfigSource -ConfigName $ConfigProfile -ConfigNames @($optionalPlan | ForEach-Object { $_.ConfigNames })
+                    }
+                }
 
-                Write-Step 5 'Removing previous ImageRight version'
-                Uninstall-ImageRight
+                Write-Step 5 'Removing the apps being upgraded'
+                $toRemove = @($upgradeStatus | Where-Object { $_.Entry })
+                if ($toRemove.Count -eq 0) {
+                    Write-Info "None of these apps is installed yet, so there is nothing to remove."
+                }
+                else {
+                    Write-Info "Uninstalling $($toRemove.Count) app(s)..." -Key
+                    for ($i = $toRemove.Count - 1; $i -ge 0; $i--) {          # reverse of the install order
+                        Write-Info "Uninstalling $($toRemove[$i].App.Name) $($toRemove[$i].Entry.DisplayVersion) ($($toRemove.Count - $i) of $($toRemove.Count)) ..."
+                        Uninstall-InstalledEntry -Entry $toRemove[$i].Entry
+                    }
+                }
 
-                Write-Step 6 'Installing ImageRight components'
-                Install-ImageRight
+                Write-Step 6 'Installing the apps'
+                foreach ($app in $upgradeApps) {          # $CoreApps is in install order
+                    Install-AppMsi -App $app
+                }
 
                 Write-Step 7 'Applying configuration, service restart, and permissions'
-                Copy-ImageRightConfigs
-                Restart-ImageRightService
-                foreach ($permFolder in $IRPermissionFolders) {
-                    Set-IRFolderPermissions -Path $permFolder
+                if ($upgradeConfigNames.Count -gt 0) {
+                    if ($preserveConfigs) {
+                        Write-Info "Putting the existing configs back (saved before the upgrade)..." -Key
+                        $installErrors = Invoke-Muted { Restore-ConfigSnapshot -Folder $configSnapshot -OnlyNames $upgradeConfigNames }
+                        if ($installErrors -gt 0) { Write-Warn "Restoring the saved configs finished with $installErrors error(s). Details are in the log: $LogPath" }
+                        else                      { Write-Ok "Existing configs restored." -Key }
+                    }
+                    else {
+                        Write-Info "Installing the $ConfigProfile configs for the upgraded apps..." -Key
+                        $installErrors = Invoke-Muted { Update-ImageRightConfigs -SourceFolder $configSource -Label $ConfigProfile -CreateMissingFolders -NoBackup -OnlyNames $upgradeConfigNames }
+                        Write-ConfigUpdateSummary -Label $ConfigProfile -Errors $installErrors
+                    }
+
+                    # The full report goes to the log; pass or fail is decided by the configs of the apps just upgraded
+                    $null          = Invoke-Muted { Test-ImageRightConfigs }
+                    $installIssues = Get-ConfigIssueCount -Results @(Get-ConfigCheckResults | Where-Object { $_.Name -in $upgradeConfigNames })
+                    Write-ConfigCheckSummary -Issues $installIssues
+                    if ($installErrors -gt 0 -or $installIssues -gt 0) {
+                        throw "Installing the $ConfigProfile configs finished with $installErrors error(s) and $installIssues check issue(s). See the log: $LogPath"
+                    }
                 }
+                else {
+                    Write-Info "None of the upgraded apps has a config file, so no configuration was applied."
+                }
+
+                if (@($upgradeApps | ForEach-Object { $_.Key }) -contains 'IRInstallerService') {
+                    Restart-ImageRightService
+                    Write-Ok "Installer service restarted." -Key
+                }
+                foreach ($permFolder in $IRPermissionFolders) {
+                    if (Test-Path -LiteralPath $permFolder) { Set-IRFolderPermissions -Path $permFolder }
+                }
+                Write-Ok "Full Control granted to BUILTIN\Users on the ImageRight folders." -Key
                 if ($InstallBrowserExtensions) {
                     Write-Info "Configuring browser extension policies..."
                     Install-BrowserExtensions
                 }
             }
             elseif (-not $UpdateOnly) {
-                Write-Info "Steps 3-7 (base install) skipped - ImageRight is already current."
+                Write-Info "Steps 3-7 (base install) skipped - every core app is already current." -Key
+            }
+
+            # Optional apps (Scanner, EMC, Workflow Studio): only ever upgraded when already installed
+            if (-not $UpdateOnly) {
+                Write-Step $script:OptionalStep 'Upgrading optional ImageRight apps'
+                if ($optionalPlan.Count -eq 0) {
+                    Write-Info "No optional apps need an upgrade." -Key
+                }
+                else {
+                    try {
+                        $optionalArgs = @{ Apps = $optionalPlan; ConfigName = $ConfigProfile }
+                        if ($preserveConfigs) { $optionalArgs['SnapshotFolder'] = $configSnapshot }
+                        Install-ImageRightApps @optionalArgs
+                    }
+                    catch {
+                        Write-Warn "The optional app upgrade failed: $($_.Exception.Message)"
+                        $optionalFailed = $true
+                    }
+                }
             }
 
             # Patching always runs, even when the base install is current. Failures here are warnings only.
             Write-Step $script:PatchStep 'Applying latest ImageRight patches'
             if ($SkipPatches) {
-                Write-Info "Patching skipped (-SkipPatches)."
+                Write-Info "Patching skipped (-SkipPatches)." -Key
             }
             else {
                 try {
@@ -3111,15 +4123,22 @@ function Invoke-RunMode {
                 if ($script:PatchFailureCount -gt 0) {
                     Write-Warn "$($script:PatchFailureCount) patch item(s) failed or could not be applied. This does not affect the exit code. Review the output above and the logs in $MsiLogFolder."
                 }
+
+                # After every patch run, restart the print service (or start it if it isn't running)
+                Update-PrintService
             }
 
-            if ($script:RebootRequired) {
+            if ($optionalFailed) {
+                Write-Warn "One or more optional apps could not be upgraded. Exit code 1."
+                $ExitCode = 1
+            }
+            elseif ($script:RebootRequired) {
                 Write-Warn "ImageRight install/patching complete. A reboot is required (exit code 3010)."
                 $ExitCode = 3010
             }
             else {
-                if ($UpdateOnly) { Write-Ok "ImageRight patching complete." }
-                else             { Write-Ok "ImageRight install/patching complete." }
+                if ($UpdateOnly) { Write-Ok "ImageRight patching complete." -Key }
+                else             { Write-Ok "ImageRight install/patching complete." -Key }
                 $ExitCode = 0
             }
         }
@@ -3130,7 +4149,7 @@ function Invoke-RunMode {
         $ExitCode = 1
     }
     finally {
-        # Options 1, 4, 5, 6, and 7 print no cleanup or closing summary lines. Option 5 still removes its downloaded
+        # Options 3, 5, 6, 7, and 8 print no cleanup or closing summary lines. Option 6 still removes its downloaded
         # package here, quietly (only a failure to remove it is reported).
         if ($ConfigUpdate) {
             Remove-ConfigPackage
@@ -3141,18 +4160,24 @@ function Invoke-RunMode {
             if ($UninstallOnly) {
                 Write-Info "No installer files were used in this mode."
             }
+            elseif ($AdHocInstall) {
+                Remove-InstallerFiles
+                Remove-AdminPackage
+                Remove-ConfigPackage
+            }
             else {
                 Remove-InstallerFiles
+                Remove-ConfigPackage
+                Remove-AdminPackage
             }
-            Write-Info "MSI logs: $MsiLogFolder"
-            Write-Info "Transcript: $TranscriptPath"
+            Write-Info "MSI logs: $MsiLogFolder" -Key
+            Write-Info "Log: $LogPath" -Key
             Write-Host ""
             Write-Host ("[{0}] Finished with exit code {1}." -f (Get-Date -Format 'HH:mm:ss'), $ExitCode) -ForegroundColor Cyan
         }
 
-        if ($transcriptStarted) {
-            try { Stop-Transcript | Out-Null } catch { }
-        }
+        Add-LogLine -Level 'INFO' -Message "Run finished with exit code $ExitCode."
+        $script:LogReady = $false
     }
 
 
@@ -3162,22 +4187,26 @@ function Invoke-RunMode {
 # ----------------------------------------------------------------------------
 # Main
 # ----------------------------------------------------------------------------
-if ($TestBits) {
-    Initialize-Environment
-    exit (Invoke-BitsTest)
-}
-
 $script:RunCount    = 0
 $script:RunExitCode = 0
 
-# --- Explicit -Option: run that one option and exit with its exit code (automation) ---
+# --- Explicit -Option (or -App, which means option 2): run that one option and exit with its exit code (automation) ---
 # NOTE: $Option has a ValidateSet attribute that stays attached to the variable, so it is only read, never
 # reassigned. The resolved choice lives in $selected.
-if (-not [string]::IsNullOrEmpty($Option)) {
-    $selected = $Option
+$explicitOption = $Option
+if ($App -and [string]::IsNullOrEmpty($explicitOption)) { $explicitOption = '2' }
 
-    # A plain -Option 5 needs a configuration: ask interactively, otherwise require 5.1 or 5.2
-    if ($selected -eq '5') {
+if (-not [string]::IsNullOrEmpty($explicitOption)) {
+    $selected  = $explicitOption
+    $appChoice = $App
+
+    if ($appChoice -and $selected -ne '2') {
+        Write-Host "-App applies only to option 2 (Install Single ImageRight App)." -ForegroundColor Red
+        exit 1
+    }
+
+    # A plain -Option 6 needs a configuration: ask interactively, otherwise require 6.1 or 6.2
+    if ($selected -eq '6') {
         if (Test-InteractiveSession) {
             $selected = Show-ConfigMenu
             if (-not $selected) {
@@ -3186,28 +4215,49 @@ if (-not [string]::IsNullOrEmpty($Option)) {
             }
         }
         else {
-            Write-Host "Option 5 (ImageRight Config Update) needs a configuration. Use -Option 5.1 (THGx) or -Option 5.2 (RIV)." -ForegroundColor Red
+            Write-Host "Option 6 (ImageRight Config Update) needs a configuration. Use -Option 6.1 (THGx) or -Option 6.2 (RIV)." -ForegroundColor Red
             exit 1
         }
     }
 
-    Invoke-RunMode -Selected $selected
+    # Option 2 needs to know which app: ask interactively, otherwise require -App
+    if ($selected -eq '2' -and -not $appChoice) {
+        if (Test-InteractiveSession) {
+            $appChoice = Show-AppMenu
+            if (-not $appChoice) {
+                Write-Host "No option selected. Exiting without making any changes."
+                exit 0
+            }
+        }
+        else {
+            Write-Host "Option 2 (Install Single ImageRight App) needs an app. Use -App with one of the names in the help." -ForegroundColor Red
+            exit 1
+        }
+    }
+
+    Invoke-RunMode -Selected $selected -AppChoice $appChoice
     exit $script:RunExitCode
 }
 
-# --- No -Option and nobody to answer a prompt: default to option 2, run once, and exit ---
+# --- No -Option and nobody to answer a prompt: default to option 1, run once, and exit ---
 if (-not (Test-InteractiveSession)) {
-    Write-Info "Non-interactive session and no -Option supplied: defaulting to option 2 (Install ImageRight 25R1 and Updates)."
-    Invoke-RunMode -Selected '2'
+    Write-Info "Non-interactive session and no -Option supplied: defaulting to option 1 (Install ImageRight Suite)." -Key
+    Invoke-RunMode -Selected '1'
     exit $script:RunExitCode
 }
 
 # --- Interactive: show the menu again after each option finishes, until Q is chosen ---
 while ($true) {
-    $selected = Show-ModeMenu
+    $selected  = Show-ModeMenu
     if ($selected -eq '0') { break }
 
-    Invoke-RunMode -Selected $selected
+    $appChoice = $null
+    if ($selected -eq '2') {
+        $appChoice = Show-AppMenu
+        if (-not $appChoice) { continue }
+    }
+
+    Invoke-RunMode -Selected $selected -AppChoice $appChoice
 }
 
 if ($script:RunCount -eq 0) {
