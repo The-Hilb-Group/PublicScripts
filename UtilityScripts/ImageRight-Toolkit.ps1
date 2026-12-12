@@ -407,7 +407,7 @@ $ForceRemoveDelaySeconds   = 5
 
 # --- IR configuration check / update (options 5 and 6) ---
 $ConfigPackageUrl      = 'https://eusthginfrastructure.blob.core.windows.net/thg-software-deploy/IR-Configs.zip'
-$ConfigExpectedSha256  = '6DD3F1C197F50EA82E11D001FCEF511795D20E21E77455CA0D314EC5BDF462CE'   # SHA-256 of IR-Configs.zip; update with every config package change
+$ConfigExpectedSha256  = 'A754E94FE9ABF2012AD31C5B77ACD4C0DFC7A8D27549486DBFBF49FAA55CD9ED'   # SHA-256 of IR-Configs.zip; update with every config package change
 $ConfigZipPath         = Join-Path $TempRoot 'ImageRightConfigs.zip'
 $ConfigExtractPath     = Join-Path $TempRoot 'ImageRightConfigs'
 $ConfigBackupRoot      = Join-Path $TempRoot 'ImageRightConfigBackup'
